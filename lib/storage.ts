@@ -1,0 +1,36 @@
+import "server-only";
+import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { env } from "./env";
+
+const s3 = new S3Client({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  forcePathStyle: true,
+  credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
+});
+const Bucket = env.S3_BUCKET;
+
+export async function putFile(key: string, body: Buffer, contentType: string) {
+  await s3.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
+}
+
+export async function getFile(key: string): Promise<Buffer> {
+  const { Body } = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+  if (!Body) throw new Error(`Empty file: ${key}`);
+  return Buffer.from(await Body.transformToByteArray());
+}
+
+/** Files are private; this is the only way a browser can load one. */
+export function signedUrl(key: string, expiresInSeconds = 300) {
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: expiresInSeconds });
+}
+
+export async function deleteFiles(keys: string[]) {
+  // S3 accepts at most 1000 keys per request.
+  for (let i = 0; i < keys.length; i += 1000) {
+    const Objects = keys.slice(i, i + 1000).map((Key) => ({ Key }));
+    const { Errors } = await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }));
+    if (Errors?.length) throw new Error(`Could not delete ${Errors.length} file(s)`);
+  }
+}

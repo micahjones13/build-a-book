@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+
+# output of the phase 0 scripts (may contain photos of real people)
+/.spike/

@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #fff6e3;
+  --color-paper: #fffdf7;
+  --color-ink: #2b2140;
+  --color-muted: #5f5573;
+  --color-red: #c92a2a;
+  --color-red-dark: #8f1d1d;
+  --color-blue: #1f5fbf;
+  --color-yellow: #ffc93c;
+  --color-green: #2b7a4b;
+  --font-sans: var(--font-body), system-ui, sans-serif;
+  --font-display: var(--font-heading), system-ui, sans-serif;
+}
+
+@layer base {
+  body { @apply bg-cream text-ink font-sans; }
+  h1, h2, h3 { @apply font-display; }
+  :focus-visible { @apply outline-3 outline-offset-2 outline-blue; }
+}
+
+/* A chunky toy button that presses down. */
+@utility btn {
+  @apply inline-flex min-h-12 cursor-pointer items-center justify-center rounded-2xl bg-red px-6 font-display text-lg font-semibold text-white;
+  box-shadow: 0 5px 0 var(--color-red-dark);
+  &:hover { filter: brightness(1.08); }
+  &:active { translate: 0 4px; box-shadow: 0 1px 0 var(--color-red-dark); }
+  &:disabled { cursor: wait; opacity: 0.65; }
+}
+
+@utility toy-box {
+  @apply rounded-3xl border-3 border-ink bg-paper;
+  box-shadow: 6px 6px 0 var(--color-yellow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}

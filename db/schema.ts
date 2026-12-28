@@ -1,0 +1,177 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint, boolean, index, integer, jsonb, pgEnum, pgTable, text, timestamp,
+  unique, uniqueIndex, uuid, type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+const createdAt = timestamp({ withTimezone: true }).notNull().defaultNow();
+const updatedAt = timestamp({ withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date());
+
+/* ---- Better Auth. Property names must match the library's field names. ---- */
+
+export const user = pgTable("user", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean().notNull().default(false),
+  image: text(),
+  createdAt,
+  updatedAt,
+});
+
+export const session = pgTable("session", {
+  id: text().primaryKey(),
+  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  token: text().notNull().unique(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+  ipAddress: text(),
+  userAgent: text(),
+  createdAt,
+  updatedAt,
+}, (t) => [index().on(t.userId)]);
+
+export const account = pgTable("account", {
+  id: text().primaryKey(),
+  accountId: text().notNull(),
+  providerId: text().notNull(),
+  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  accessToken: text(),
+  refreshToken: text(),
+  idToken: text(),
+  accessTokenExpiresAt: timestamp({ withTimezone: true }),
+  refreshTokenExpiresAt: timestamp({ withTimezone: true }),
+  scope: text(),
+  password: text(),
+  createdAt,
+  updatedAt,
+}, (t) => [index().on(t.userId), unique().on(t.providerId, t.accountId)]);
+
+export const verification = pgTable("verification", {
+  id: text().primaryKey(),
+  identifier: text().notNull(),
+  value: text().notNull(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+  createdAt,
+  updatedAt,
+}, (t) => [index().on(t.identifier)]);
+
+// Kept in Postgres because serverless instances do not share memory.
+export const rateLimit = pgTable("rate_limit", {
+  id: text().primaryKey(),
+  key: text().notNull().unique(),
+  count: integer().notNull(),
+  lastRequest: bigint({ mode: "number" }).notNull(),
+});
+
+/* ---- Books ---- */
+
+export const bookStatus = pgEnum("book_status", [
+  "draft", "story_ready", "approved", "illustrating", "ready", "failed",
+]);
+export const characterType = pgEnum("character_type", ["child", "toy", "pet", "other"]);
+export const orderStatus = pgEnum("order_status", [
+  "awaiting_payment", "paid", "submitted", "in_production", "shipped", "canceled", "failed",
+]);
+
+export const books = pgTable("books", {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  title: text(),
+  theme: text(),
+  ageRange: text(),
+  idea: text(),
+  dedication: text(),
+  status: bookStatus().notNull().default("draft"),
+  // When the parent confirmed they may use the uploaded photos.
+  photoConsentAt: timestamp({ withTimezone: true }),
+  createdAt,
+  updatedAt,
+}, (t) => [index().on(t.userId, t.createdAt)]);
+
+export const characters = pgTable("characters", {
+  id: uuid().primaryKey().defaultRandom(),
+  bookId: uuid().notNull().references(() => books.id, { onDelete: "cascade" }),
+  name: text().notNull(),
+  type: characterType().notNull(),
+  note: text(),
+  // Null once the original photo has been deleted.
+  photoKey: text(),
+  photoUploadedAt: timestamp({ withTimezone: true }),
+  sheetKey: text(),
+  createdAt,
+}, (t) => [
+  index().on(t.bookId),
+  index().on(t.photoUploadedAt).where(sql`${t.photoKey} is not null`),
+]);
+
+// Page 0 is the cover; 1-10 are the story spreads.
+export const pages = pgTable("pages", {
+  id: uuid().primaryKey().defaultRandom(),
+  bookId: uuid().notNull().references(() => books.id, { onDelete: "cascade" }),
+  number: integer().notNull(),
+  text: text().notNull(),
+  brief: text().notNull(),
+  characterIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
+  selectedIllustrationId: uuid().references((): AnyPgColumn => illustrations.id, { onDelete: "set null" }),
+  updatedAt,
+}, (t) => [uniqueIndex().on(t.bookId, t.number)]);
+
+export const illustrations = pgTable("illustrations", {
+  id: uuid().primaryKey().defaultRandom(),
+  pageId: uuid().notNull().references((): AnyPgColumn => pages.id, { onDelete: "cascade" }),
+  imageKey: text().notNull(),
+  note: text(),
+  model: text().notNull(),
+  costMicros: integer().notNull(),
+  createdAt,
+}, (t) => [index().on(t.pageId)]);
+
+/* ---- Money ---- */
+
+export type ShippingAddress = {
+  name: string;
+  street1: string;
+  street2?: string;
+  city: string;
+  stateCode?: string;
+  postcode: string;
+  countryCode: string;
+  phone: string;
+};
+
+// Orders outlive deleted books and accounts, so those links become null.
+export const orders = pgTable("orders", {
+  id: uuid().primaryKey().defaultRandom(),
+  bookId: uuid().references(() => books.id, { onDelete: "set null" }),
+  userId: text().references(() => user.id, { onDelete: "set null" }),
+  status: orderStatus().notNull().default("awaiting_payment"),
+  address: jsonb().$type<ShippingAddress>().notNull(),
+  shippingOption: text().notNull(),
+  printCents: integer().notNull(),
+  shippingCents: integer().notNull(),
+  totalCents: integer().notNull(),
+  currency: text().notNull().default("usd"),
+  stripeSessionId: text().unique(),
+  luluJobId: text().unique(),
+  trackingUrl: text(),
+  createdAt,
+  updatedAt,
+}, (t) => [index().on(t.userId)]);
+
+// One row per paid AI call, in millionths of a dollar. Drives spending limits.
+export const usageEvents = pgTable("usage_events", {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: text().references(() => user.id, { onDelete: "set null" }),
+  bookId: uuid().references(() => books.id, { onDelete: "set null" }),
+  kind: text().notNull(),
+  model: text().notNull(),
+  costMicros: integer().notNull(),
+  createdAt,
+}, (t) => [index().on(t.userId, t.createdAt), index().on(t.createdAt)]);
+
+// Processed webhook ids, so a repeated delivery does nothing.
+export const webhookEvents = pgTable("webhook_events", {
+  id: text().primaryKey(),
+  source: text().notNull(),
+  createdAt,
+});
