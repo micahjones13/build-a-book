@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "concurrently -k -n web,jobs \"next dev -p 3200\" \"npm run -s jobs\"",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -15,7 +15,8 @@
     "setup": "npm run db:migrate && tsx --env-file=.env.local scripts/create-bucket.ts",
     "try:images": "tsx --env-file=.env.local scripts/try-images.ts",
     "try:lulu": "tsx --env-file=.env.local scripts/try-lulu.ts",
-    "test:e2e": "node --env-file=.env.local node_modules/@playwright/test/cli.js test"
+    "test:e2e": "node --env-file=.env.local node_modules/@playwright/test/cli.js test",
+    "jobs": "inngest-cli dev --host 127.0.0.1 --no-discovery --log-level warn -u http://localhost:3200/api/inngest"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -23,6 +24,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.4",
+    "inngest": "^4.28.1",
     "next": "16.5.3",
     "nodemailer": "^11.4.1",
     "openai": "^7.82.1",
@@ -41,9 +43,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
+    "inngest-cli": "^1.60.0",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5",

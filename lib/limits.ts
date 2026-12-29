@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, eq, gte, sum } from "drizzle-orm";
 import { db } from "@/db";
-import { books, usageEvents } from "@/db/schema";
+import { books, characters, pages, usageEvents } from "@/db/schema";
 import { env } from "./env";
 import { UserError } from "./errors";
 
@@ -12,12 +12,29 @@ async function spentLastDay(userId?: string) {
   return Number(total ?? 0) / 1e6;
 }
 
-/** Call before any paid AI request. */
-export async function assertCanSpend(userId: string) {
+/** Roughly what one picture costs, rounded up. */
+export const PICTURE_USD = 0.065;
+
+/** Pictures asked for but not yet paid for. */
+async function drawingNow(userId?: string) {
+  const mine = userId ? eq(books.userId, userId) : undefined;
+  const [[sheets], [scenes]] = await Promise.all([
+    db.select({ n: count() }).from(characters).innerJoin(books, eq(characters.bookId, books.id)).where(and(eq(characters.drawState, "drawing"), mine)),
+    db.select({ n: count() }).from(pages).innerJoin(books, eq(pages.bookId, books.id)).where(and(eq(pages.drawState, "drawing"), mine)),
+  ]);
+  return (sheets.n + scenes.n) * PICTURE_USD;
+}
+
+export function assertAIEnabled() {
   if (env.AI_ENABLED === "off") throw new UserError("Book making is paused right now. Please check back later.");
-  const [mine, everyone] = await Promise.all([spentLastDay(userId), spentLastDay()]);
-  if (mine >= env.USER_DAILY_USD) throw new UserError("You've reached today's limit. Please come back tomorrow.");
-  if (everyone >= env.SITE_DAILY_USD) throw new UserError("We're very busy today. Please try again tomorrow.");
+}
+
+/** Call before any paid AI request, with the expected cost if it is more than a few cents. */
+export async function assertCanSpend(userId: string, upcomingUsd = 0) {
+  assertAIEnabled();
+  const [mine, everyone, myQueue, wholeQueue] = await Promise.all([spentLastDay(userId), spentLastDay(), drawingNow(userId), drawingNow()]);
+  if (mine + myQueue + upcomingUsd >= env.USER_DAILY_USD) throw new UserError("That would go over today's limit. Please come back tomorrow.");
+  if (everyone + wholeQueue + upcomingUsd >= env.SITE_DAILY_USD) throw new UserError("We're very busy today. Please try again tomorrow.");
 }
 
 export async function assertCanCreateBook(userId: string) {

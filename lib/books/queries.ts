@@ -1,9 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, characters, pages } from "@/db/schema";
-import { signedUrl } from "@/lib/storage";
+import { books, characters, illustrations, pages } from "@/db/schema";
+import type { BookStatus } from "./status";
 
 // Every query here takes the owner's id, so one user can never load another's book.
 
@@ -29,11 +29,17 @@ export async function loadBook(userId: string, bookId: string) {
 
 export type FullBook = NonNullable<Awaited<ReturnType<typeof loadBook>>>;
 
-export function photoUrls(cast: FullBook["cast"]) {
-  return Promise.all(cast.map((c) => (c.photoKey ? signedUrl(c.photoKey) : null)));
+/** Every version drawn for each page, oldest first. */
+export async function loadVersions(book: FullBook) {
+  const rows = await db.query.illustrations.findMany({
+    where: inArray(illustrations.pageId, book.pages.map((p) => p.id)),
+    orderBy: asc(illustrations.createdAt),
+  });
+  return Map.groupBy(rows, (row) => row.pageId);
 }
 
 /** Where to pick this book up again. */
-export function resumePath(book: { id: string; status: string }) {
-  return `/create/${book.id}/${book.status === "draft" ? "cast" : "story"}`;
+export function resumePath(book: { id: string; status: BookStatus }) {
+  const step = { draft: "cast", story_ready: "story", approved: "characters", illustrating: "pictures", ready: "pictures", failed: "pictures" };
+  return `/create/${book.id}/${step[book.status]}`;
 }

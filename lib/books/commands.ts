@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, characters, pages, usageEvents } from "@/db/schema";
+import { books, bookStatus, characters, pages, usageEvents } from "@/db/schema";
 import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
 import { UserError } from "@/lib/errors";
 import { assertCanCreateBook, assertCanSpend } from "@/lib/limits";
-import { deleteFiles, putFile } from "@/lib/storage";
+import { deleteFiles, deleteFolder, putFile } from "@/lib/storage";
 import { AGE_RANGES, CHARACTER_TYPES, LIMITS, MAX_CHARACTERS, PRONOUNS, SCENE_COUNT, THEMES } from "./options";
+import { bookFolder, drawingFiles } from "./files";
 import { cleanPhoto } from "./photo";
 import { findBook, loadBook, type FullBook } from "./queries";
 import { canMove, type BookStatus } from "./status";
@@ -45,7 +46,7 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
  * Runs one change at a time per book, and only at the right step.
  * This also stops a double click from paying for two stories.
  */
-async function change<T>(userId: string, bookId: string, allowed: BookStatus[], work: (book: FullBook) => Promise<T>): Promise<T> {
+export async function change<T>(userId: string, bookId: string, allowed: BookStatus[], work: (book: FullBook) => Promise<T>): Promise<T> {
   const book = await findBook(userId, bookId);
   if (!book) throw new UserError("We couldn't find that book.");
 
@@ -64,12 +65,17 @@ async function change<T>(userId: string, bookId: string, allowed: BookStatus[], 
   }
 }
 
-function move(book: FullBook, to: BookStatus) {
+export function move(book: FullBook, to: BookStatus) {
   if (!canMove(book.status, to)) throw new Error(`A book cannot go from ${book.status} to ${to}`);
   return { status: to };
 }
 
 /* ---- Books and cast ---- */
+
+/** Everything a person owns that lives outside the database. */
+export async function deleteAllFiles(userId: string) {
+  for (const { id } of await db.select({ id: books.id }).from(books).where(eq(books.userId, userId))) await deleteFolder(bookFolder(id));
+}
 
 export async function createBook(userId: string) {
   await assertCanCreateBook(userId);
@@ -78,9 +84,9 @@ export async function createBook(userId: string) {
 }
 
 export async function deleteBook(userId: string, bookId: string) {
-  await change(userId, bookId, ["draft", "story_ready", "approved", "ready", "failed"], async (book) => {
+  await change(userId, bookId, [...bookStatus.enumValues], async (book) => {
     // Files go first: if this fails the book is still listed and can be retried.
-    await deleteFiles(book.cast.flatMap((c) => [c.photoKey, c.sheetKey]).filter((key) => key !== null));
+    await deleteFolder(bookFolder(book.id));
     await db.delete(books).where(eq(books.id, book.id));
   });
 }
@@ -93,7 +99,7 @@ export async function addCharacter(userId: string, bookId: string, input: unknow
     if (book.cast.some((c) => c.name.toLowerCase() === character.name.toLowerCase())) {
       throw new UserError(`There's already a ${character.name} in this book. Please use a different name.`);
     }
-    const photoKey = `books/${book.id}/photos/${randomUUID()}.jpg`;
+    const photoKey = `${bookFolder(book.id)}photos/${randomUUID()}.jpg`;
     await putFile(photoKey, await cleanPhoto(photo), "image/jpeg");
     try {
       await db.transaction(async (tx) => {
@@ -111,16 +117,16 @@ export async function removeCharacter(userId: string, bookId: string, characterI
   await change(userId, bookId, ["draft"], async (book) => {
     const character = book.cast.find((c) => c.id === characterId);
     if (!character) return;
-    if (character.photoKey) await deleteFiles([character.photoKey]);
+    await deleteFiles([character.photoKey, ...drawingFiles(character.sheetKey)].filter((key) => key !== null));
     await db.delete(characters).where(eq(characters.id, character.id));
   });
 }
 
 /* ---- Story ---- */
 
-const UNSUITABLE_REQUEST = "That doesn't look right for a children's book. Please try different wording.";
+export const UNSUITABLE_REQUEST = "That doesn't look right for a children's book. Please try different wording.";
 
-async function assistant(userId: string, bookId: string) {
+export async function assistant(userId: string, bookId: string) {
   await assertCanSpend(userId);
   return storyteller(async (cost) => {
     await db.insert(usageEvents).values({ userId, bookId, ...cost });
@@ -249,6 +255,7 @@ export async function approveStory(userId: string, bookId: string) {
 
 export async function reopenStory(userId: string, bookId: string) {
   await change(userId, bookId, ["approved"], async (book) => {
+    // Sheets stay valid: they show the characters, not the story.
     await db.update(books).set(move(book, "story_ready")).where(eq(books.id, book.id));
   });
 }

@@ -1,8 +1,19 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { Client } from "pg";
 import sharp from "sharp";
 
 const email = `e2e-${Date.now()}@example.com`;
+
+/** Opens the newest email to an address and returns its link. */
+async function emailedLink(request: APIRequestContext, subject: string) {
+  let id = "";
+  await expect.poll(async () => {
+    const { messages } = await (await request.get(`http://localhost:8025/api/v1/search?query=to:${email}`)).json();
+    return (id = messages.find((m: { Subject: string }) => m.Subject.includes(subject))?.ID ?? "");
+  }).not.toBe("");
+  const mail = await (await request.get(`http://localhost:8025/api/v1/message/${id}`)).json();
+  return mail.Text.match(/http\S+/)[0] as string;
+}
 
 test.afterAll(async () => {
   const db = new Client({ connectionString: process.env.DATABASE_URL });
@@ -11,7 +22,7 @@ test.afterAll(async () => {
   await db.end();
 });
 
-test("a parent signs up, casts a book, edits the story and approves it", async ({ page, request }, info) => {
+test("a parent signs up, casts a book, edits the story, sees it drawn and deletes the account", async ({ page, browser, request }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
@@ -23,9 +34,7 @@ test("a parent signs up, casts a book, edits the story and approves it", async (
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByText("Check your email")).toBeVisible();
 
-  const found = await (await request.get(`http://localhost:8025/api/v1/search?query=to:${email}`)).json();
-  const mail = await (await request.get(`http://localhost:8025/api/v1/message/${found.messages[0].ID}`)).json();
-  await page.goto(mail.Text.match(/http\S+/)[0]);
+  await page.goto(await emailedLink(request, "Confirm your email"));
   await expect(page).toHaveURL(/\/library/);
 
   await page.getByRole("button", { name: "Start a new book" }).click();
@@ -66,13 +75,56 @@ test("a parent signs up, casts a book, edits the story and approves it", async (
   await page.reload();
   await expect(second).toHaveValue("Bun found a silver shell.");
   await page.getByRole("button", { name: /use this story/ }).click();
-  await expect(page.getByText("Your story is approved")).toBeVisible();
-  await shot("4-approved");
+  await expect(page.getByRole("heading", { name: "Meet the characters" })).toBeVisible();
 
-  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Draw my characters" }).click();
+  await expect(page.getByRole("button", { name: "That's Bun!" })).toBeVisible({ timeout: 15_000 });
+  await shot("4-characters");
+  await page.getByRole("button", { name: "That's Bun!" }).click();
+  await page.getByRole("button", { name: "Draw the whole book" }).click();
+  await expect(page.getByRole("heading", { name: "Your book is ready" })).toBeVisible({ timeout: 25_000 });
+
+  // Next keeps earlier steps hidden in the page, so look inside the book only.
+  const book = page.getByRole("region", { name: "Book preview" });
+  await book.getByRole("button", { name: "Next page" }).click();
+  await book.getByRole("button", { name: "Next page" }).click();
+  await expect(book.getByText("Bun found a silver shell.")).toBeVisible();
+  const picture = book.getByAltText("Illustration for page 2", { exact: true });
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1024);
+  const first = await picture.getAttribute("src");
+  await book.getByText("Draw it again").click();
+  await book.getByLabel(/What should change/).fill("add a crab");
+  await book.getByRole("button", { name: /Redraw/ }).click();
+  await expect(book.getByRole("button", { name: /Version 2/ })).toBeVisible({ timeout: 15_000 });
+  await expect(picture).not.toHaveAttribute("src", first!);
+  await shot("5-book");
+  await book.getByRole("button", { name: /Version 1/ }).click();
+  await expect(picture).toHaveAttribute("src", first!);
+
+  // Private pictures are private: a visitor without the session gets nothing.
+  const visitor = await browser.newContext();
+  expect((await visitor.request.get(new URL(first!, page.url()).href)).status()).toBe(404);
+  await visitor.close();
+
+  // Change the password through the emailed link, then delete the account.
   await page.getByRole("link", { name: "My books" }).click();
-  await expect(page.getByText("Story approved")).toBeVisible();
-  await page.getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByText("Your shelf is empty")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/forgot-password");
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send the link" }).click();
+  await page.goto(await emailedLink(request, "Reset your"));
+  await page.getByLabel(/New password/).fill("another-long-password");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill("another-long-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/library/);
+  await page.getByRole("link", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Delete my account" }).click();
+  await page.goto(await emailedLink(request, "Confirm deleting"));
+  await page.goto("/library");
+  await expect(page).toHaveURL(/\/sign-in/);
   expect(errors).toEqual([]);
 });

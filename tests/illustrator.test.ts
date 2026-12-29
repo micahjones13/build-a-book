@@ -25,3 +25,19 @@ test("sends references as JSON, opts out of storage, and adds up the cost", asyn
   expect(drawing.png.toString()).toBe("png");
   expect(drawing.costMicros).toBe(100 * 5 + 200 * 8 + 1000 * 30);
 });
+
+test("a revision sends the current picture last, and a refusal gets a friendly message", async () => {
+  let images: { image_url: string }[] = [];
+  const client = (status: number, body: unknown) => new OpenAI({
+    apiKey: "test", maxRetries: 0,
+    fetch: async (_, init) => { images = JSON.parse(String(init?.body)).images; return Response.json(body, { status }); },
+  });
+  const cast = [{ who: { name: "Bun", type: "toy" as const }, sheet: Buffer.from("sheet") }];
+  const revision = { image: Buffer.from("current"), change: "bluer sky" };
+  const ok = client(200, { created: 0, data: [{ b64_json: "cG5n" }] });
+  await new OpenAIIllustrator(ok).drawScene("Bun naps.", cast, { revision });
+  expect(images.map((i) => Buffer.from(i.image_url.split(",")[1], "base64").toString())).toEqual(["sheet", "current"]);
+
+  const blocked = client(400, { error: { code: "moderation_blocked", message: "no", type: "image_generation_user_error" } });
+  await expect(new OpenAIIllustrator(blocked).drawScene("Bun naps.", cast)).rejects.toThrow("turned this one down");
+});

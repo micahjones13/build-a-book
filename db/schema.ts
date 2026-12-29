@@ -69,9 +69,20 @@ export const bookStatus = pgEnum("book_status", [
   "draft", "story_ready", "approved", "illustrating", "ready", "failed",
 ]);
 export const characterType = pgEnum("character_type", ["child", "toy", "pet", "other"]);
+// "drawing" covers waiting in the queue too.
+export const drawState = pgEnum("draw_state", ["idle", "drawing", "failed"]);
 export const orderStatus = pgEnum("order_status", [
   "awaiting_payment", "paid", "submitted", "in_production", "shipped", "canceled", "failed",
 ]);
+
+// What is being drawn for a character sheet or a page right now. A result is
+// only saved if its job id still matches, so late or repeated jobs do nothing.
+const drawing = {
+  drawState: drawState().notNull().default("idle"),
+  drawJobId: uuid(),
+  drawStartedAt: timestamp({ withTimezone: true }),
+  drawError: text(),
+};
 
 export const books = pgTable("books", {
   id: uuid().primaryKey().defaultRandom(),
@@ -84,6 +95,8 @@ export const books = pgTable("books", {
   status: bookStatus().notNull().default("draft"),
   // When the parent confirmed they may use the uploaded photos.
   photoConsentAt: timestamp({ withTimezone: true }),
+  // Repeat drawings asked for so far, counted against the limit.
+  redraws: integer().notNull().default(0),
   // Set while a change is in progress, so two changes cannot overlap. A lapsed
   // time means the earlier attempt crashed and the book is free again.
   busyUntil: timestamp({ withTimezone: true }),
@@ -102,6 +115,8 @@ export const characters = pgTable("characters", {
   photoKey: text(),
   photoUploadedAt: timestamp({ withTimezone: true }),
   sheetKey: text(),
+  sheetApproved: boolean().notNull().default(false),
+  ...drawing,
   createdAt,
 }, (t) => [
   index().on(t.bookId),
@@ -119,6 +134,7 @@ export const pages = pgTable("pages", {
   briefStale: boolean().notNull().default(false),
   characterIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
   selectedIllustrationId: uuid().references((): AnyPgColumn => illustrations.id, { onDelete: "set null" }),
+  ...drawing,
   updatedAt,
 }, (t) => [uniqueIndex().on(t.bookId, t.number)]);
 

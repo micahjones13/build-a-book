@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { UserError } from "@/lib/errors";
 import { scenePrompt, sheetPrompt } from "./prompts";
 import type { DrawOptions, Drawing, Illustrator } from "./types";
 
@@ -11,31 +12,48 @@ const RATES = { text: 5, imageIn: 8, imageOut: 30 };
 const dataUrl = (image: Buffer, type: "jpeg" | "png") => `data:image/${type};base64,${image.toString("base64")}`;
 
 export class OpenAIIllustrator implements Illustrator {
-  constructor(private client = new OpenAI({ timeout: 280_000, maxRetries: 2 })) {}
+  // One try only: the background job does the retrying, and must finish
+  // inside the five minutes a request may take.
+  constructor(private client = new OpenAI({ timeout: 240_000, maxRetries: 0 })) {}
 
   drawSheet: Illustrator["drawSheet"] = (photo, who, options) =>
-    this.draw(sheetPrompt(who), [dataUrl(photo, "jpeg")], options);
+    this.draw(sheetPrompt(who, options?.revision?.change), [dataUrl(photo, "jpeg")], options);
 
   drawScene: Illustrator["drawScene"] = (brief, cast, options) =>
-    this.draw(scenePrompt(brief, cast.map((c) => c.who)), cast.map((c) => dataUrl(c.sheet, "png")), options);
+    this.draw(scenePrompt(brief, cast.map((c) => c.who), options?.revision?.change), cast.map((c) => dataUrl(c.sheet, "png")), options);
 
   private async draw(
     prompt: string,
     references: string[],
-    { size = 1024, quality = "medium", safetyId }: DrawOptions = {},
+    { size = 1024, quality = "medium", safetyId, revision }: DrawOptions = {},
   ): Promise<Drawing> {
-    const result = await this.client.images.edit({
+    if (revision) references = [...references, dataUrl(revision.image, "png")];
+    const request = {
       model: IMAGE_MODEL,
       prompt,
-      images: references.map((image_url) => ({ image_url })),
       size: `${size}x${size}`,
       quality,
       output_format: "png",
-      // This model can keep edits, including the input photos, for 30 days
-      // by default. These may be photos of children, so opt out.
-      store: false,
       safety_identifier: safetyId,
-    });
+    } as const;
+
+    let result: OpenAI.ImagesResponse;
+    try {
+      result = references.length === 0
+        ? await this.client.images.generate(request)
+        : await this.client.images.edit({
+            ...request,
+            images: references.map((image_url) => ({ image_url })),
+            // This model can keep edits, including the input photos, for 30 days
+            // by default. These may be photos of children, so opt out.
+            store: false,
+          });
+    } catch (error) {
+      if (error instanceof OpenAI.APIError && error.code === "moderation_blocked") {
+        throw new UserError("The picture service turned this one down. Please try another photo or different wording.");
+      }
+      throw error;
+    }
 
     const image = result.data?.[0]?.b64_json;
     if (!image) throw new Error("The image service returned no image");

@@ -14,7 +14,10 @@ export default function LibraryPage() {
     <>
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-4xl font-bold">My books</h1>
-        <SignOutButton />
+        <div className="flex items-center gap-5">
+          <Link href="/account" className="font-semibold text-blue underline">Account</Link>
+          <SignOutButton />
+        </div>
       </div>
       <Suspense fallback={<p className="mt-6">Opening the toy box…</p>}>
         <Shelf />
@@ -48,7 +51,7 @@ async function Shelf() {
 const STATUS = {
   draft: "Choosing the cast and theme",
   story_ready: "Story ready to read",
-  approved: "Story approved",
+  approved: "Meeting the characters",
   illustrating: "Drawing the pictures",
   ready: "Finished",
   failed: "Needs another try",

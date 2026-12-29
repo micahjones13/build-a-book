@@ -7,7 +7,8 @@ import { ActionButton } from "@/components/action-button";
 import { CharacterForm } from "@/components/character-form";
 import { Steps } from "@/components/ui";
 import { CHARACTER_TYPES, MAX_CHARACTERS } from "@/lib/books/options";
-import { photoUrls, resumePath } from "@/lib/books/queries";
+import { fileUrl } from "@/lib/books/files";
+import { resumePath } from "@/lib/books/queries";
 import { loadOwnBook } from "../load";
 
 export const metadata: Metadata = { title: "Choose the cast" };
@@ -26,16 +27,15 @@ export default function CastPage({ params }: PageProps<"/create/[bookId]/cast">)
 async function Cast({ params }: Pick<PageProps<"/create/[bookId]/cast">, "params">) {
   const book = await loadOwnBook(params);
   if (book.status !== "draft") redirect(resumePath(book));
-  const photos = await photoUrls(book.cast);
 
   return (
     <>
       {book.cast.length > 0 && (
         <ul className="my-8 grid gap-6 sm:grid-cols-2 md:grid-cols-4">
-          {book.cast.map((c, i) => (
+          {book.cast.map((c) => (
             <li key={c.id} className="toy-box overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element -- private, short-lived link */}
-              {photos[i] && <img src={photos[i]} alt={`Photo of ${c.name}`} className="aspect-square w-full object-cover" />}
+              {/* eslint-disable-next-line @next/next/no-img-element -- private file, checked per request */}
+              {c.photoKey && <img src={fileUrl(c.photoKey)} alt={`Photo of ${c.name}`} className="aspect-square w-full object-cover" />}
               <div className="p-4">
                 <h2 className="text-xl font-semibold">{c.name}</h2>
                 <p className="text-muted">{CHARACTER_TYPES[c.type]}, {c.pronouns}</p>

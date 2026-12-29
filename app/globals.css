@@ -26,7 +26,7 @@
   box-shadow: 0 5px 0 var(--color-red-dark);
   &:hover { filter: brightness(1.08); }
   &:active { translate: 0 4px; box-shadow: 0 1px 0 var(--color-red-dark); }
-  &:disabled { cursor: wait; opacity: 0.65; }
+  &:disabled { cursor: default; opacity: 0.65; }
 }
 
 @utility toy-box {

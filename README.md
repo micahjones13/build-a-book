@@ -2,7 +2,7 @@
 
 Turn photos of a child and their favorite toys into an illustrated storybook that a parent can review, edit and (in demo mode) order in print.
 
-**Status:** parents can sign up, add a cast with photos, and have a story written, edited and approved. Pictures, PDFs and orders are next.
+**Status:** parents can sign up, add a cast with photos, have a story written and edited, approve each illustrated character, and get a fully illustrated book to flip through and redraw page by page. PDFs and orders are next.
 
 ## Run it locally
 
@@ -17,19 +17,20 @@ npm run setup         # create tables and the storage bucket
 npm run dev
 ```
 
-Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. To work without it, set `AI_MODE=fake` in `.env.local` for a free canned story.
+Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. Pictures need `OPENAI_API_KEY` in `.env.local`. To work without either, set `AI_MODE=fake` there for a free canned story and placeholder pictures.
 
-The app runs at http://localhost:3000. Sign-up emails are caught at http://localhost:8025, not sent.
+`npm run dev` starts the app at http://localhost:3200 and the background job server that draws pictures, with a dashboard at http://localhost:8288. Sign-up emails are caught at http://localhost:8025, not sent.
 
 ## Checks
 
-`npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (both need the Docker services; the browser test also needs `npm run build` first). Tests use canned stories and never call a paid service.
+`npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (both need the Docker services; the browser test also needs `npm run build` first). Tests use canned stories and pictures and never call a paid service.
 
 ## Privacy
 
 - Photos go only to OpenAI, never to Anthropic. Claude receives names, pronouns, notes and the story text. Claude Opus 5.6 requires 30-day data retention.
 - Location and other metadata are removed from photos before they are stored.
-- Deleting a book deletes its photos.
+- Original photos are deleted 30 days after upload. Deleting a book or an account deletes its photos and pictures right away.
+- Pictures are served only to the signed-in owner of the book.
 
 ## Trying the outside services
 

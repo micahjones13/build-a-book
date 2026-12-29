@@ -7,9 +7,9 @@ export function ErrorText({ children }: { children: ReactNode }) {
   return children ? <p role="alert" className="mt-3 font-semibold text-red">{children}</p> : null;
 }
 
-const STEPS = ["Cast", "Story idea", "Read and edit"];
+const STEPS = ["Cast", "Story idea", "Read and edit", "Characters", "Pictures"];
 
-export function Steps({ current }: { current: 1 | 2 | 3 }) {
+export function Steps({ current }: { current: 1 | 2 | 3 | 4 | 5 }) {
   return (
     <ol className="mb-8 flex flex-wrap gap-x-6 gap-y-2 font-display text-lg" aria-label="Steps">
       {STEPS.map((step, i) => (

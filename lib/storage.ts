@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "./env";
 
@@ -21,7 +21,7 @@ export async function getFile(key: string): Promise<Buffer> {
   return Buffer.from(await Body.transformToByteArray());
 }
 
-/** Files are private; this is the only way a browser can load one. */
+/** Files are private. Outside services, such as the printer, get a link that expires. */
 export function signedUrl(key: string, expiresInSeconds = 300) {
   return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: expiresInSeconds });
 }
@@ -32,5 +32,16 @@ export async function deleteFiles(keys: string[]) {
     const Objects = keys.slice(i, i + 1000).map((Key) => ({ Key }));
     const { Errors } = await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }));
     if (Errors?.length) throw new Error(`Could not delete ${Errors.length} file(s)`);
+  }
+}
+
+/** Deletes everything under a prefix, such as "books/<id>/". */
+export async function deleteFolder(prefix: string) {
+  if (!prefix.endsWith("/")) throw new Error("A folder prefix must end with a slash");
+  for (;;) {
+    // Always the first page: earlier results are gone by the next loop.
+    const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: prefix }));
+    if (Contents.length === 0) return;
+    await deleteFiles(Contents.map((file) => file.Key!));
   }
 }

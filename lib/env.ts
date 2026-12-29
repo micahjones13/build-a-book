@@ -19,6 +19,7 @@ const schema = z.object({
   // Set to "off" to stop all AI spending at once.
   AI_ENABLED: z.enum(["on", "off"]).default("on"),
   MAX_BOOKS_PER_USER: z.coerce.number().int().positive().default(2),
+  MAX_REDRAWS_PER_BOOK: z.coerce.number().int().nonnegative().default(10),
   USER_DAILY_USD: z.coerce.number().positive().default(3),
   SITE_DAILY_USD: z.coerce.number().positive().default(20),
   GOOGLE_CLIENT_ID: optional,

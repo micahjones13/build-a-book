@@ -10,6 +10,8 @@ export type DrawOptions = {
   quality?: Quality;
   /** An opaque id for the person asking. Never an email or a name. */
   safetyId?: string;
+  /** The earlier attempt and what to change about it. */
+  revision?: { image: Buffer; change: string };
 };
 
 export interface Illustrator {

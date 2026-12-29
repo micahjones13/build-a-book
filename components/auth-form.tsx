@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
-
-const field = "mt-1 block min-h-12 w-full rounded-xl border-2 border-ink bg-white px-4";
+import { fieldClass as field } from "./ui";
 
 export function AuthForm({ mode, google }: { mode: "sign-in" | "sign-up"; google: boolean }) {
   const router = useRouter();
@@ -64,6 +63,7 @@ export function AuthForm({ mode, google }: { mode: "sign-in" | "sign-up"; google
         {error && <p role="alert" className="font-semibold text-red">{error}</p>}
         <button className="btn w-full" disabled={busy}>{busy ? "One moment…" : signingUp ? "Create account" : "Sign in"}</button>
       </form>
+      {!signingUp && <p className="mt-6"><Link className="font-semibold text-blue underline" href="/forgot-password">Forgot your password?</Link></p>}
       <p className="mt-6">
         {signingUp ? "Already have an account? " : "New here? "}
         <Link className="font-semibold text-blue underline" href={signingUp ? "/sign-in" : "/sign-up"}>{signingUp ? "Sign in" : "Create an account"}</Link>
