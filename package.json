@@ -14,7 +14,8 @@
     "db:migrate": "node --env-file=.env.local node_modules/drizzle-kit/bin.cjs migrate",
     "setup": "npm run db:migrate && tsx --env-file=.env.local scripts/create-bucket.ts",
     "try:images": "tsx --env-file=.env.local scripts/try-images.ts",
-    "try:lulu": "tsx --env-file=.env.local scripts/try-lulu.ts"
+    "try:lulu": "tsx --env-file=.env.local scripts/try-lulu.ts",
+    "test:e2e": "node --env-file=.env.local node_modules/@playwright/test/cli.js test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -33,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.8",
     "@types/nodemailer": "^8.0.2",

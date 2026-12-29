@@ -84,6 +84,9 @@ export const books = pgTable("books", {
   status: bookStatus().notNull().default("draft"),
   // When the parent confirmed they may use the uploaded photos.
   photoConsentAt: timestamp({ withTimezone: true }),
+  // Set while a change is in progress, so two changes cannot overlap. A lapsed
+  // time means the earlier attempt crashed and the book is free again.
+  busyUntil: timestamp({ withTimezone: true }),
   createdAt,
   updatedAt,
 }, (t) => [index().on(t.userId, t.createdAt)]);
@@ -93,6 +96,7 @@ export const characters = pgTable("characters", {
   bookId: uuid().notNull().references(() => books.id, { onDelete: "cascade" }),
   name: text().notNull(),
   type: characterType().notNull(),
+  pronouns: text().notNull(),
   note: text(),
   // Null once the original photo has been deleted.
   photoKey: text(),
@@ -111,6 +115,8 @@ export const pages = pgTable("pages", {
   number: integer().notNull(),
   text: text().notNull(),
   brief: text().notNull(),
+  // The words were edited by hand, so the picture description may not match.
+  briefStale: boolean().notNull().default(false),
   characterIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
   selectedIllustrationId: uuid().references((): AnyPgColumn => illustrations.id, { onDelete: "set null" }),
   updatedAt,

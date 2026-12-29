@@ -2,7 +2,7 @@
 
 Turn photos of a child and their favorite toys into an illustrated storybook that a parent can review, edit and (in demo mode) order in print.
 
-**Status:** foundation in place. Accounts, database and private file storage work; book creation is next.
+**Status:** parents can sign up, add a cast with photos, and have a story written, edited and approved. Pictures, PDFs and orders are next.
 
 ## Run it locally
 
@@ -17,11 +17,19 @@ npm run setup         # create tables and the storage bucket
 npm run dev
 ```
 
+Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. To work without it, set `AI_MODE=fake` in `.env.local` for a free canned story.
+
 The app runs at http://localhost:3000. Sign-up emails are caught at http://localhost:8025, not sent.
 
 ## Checks
 
-`npm run lint`, `npm run typecheck`, `npm test` (needs the Docker services running)
+`npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (both need the Docker services; the browser test also needs `npm run build` first). Tests use canned stories and never call a paid service.
+
+## Privacy
+
+- Photos go only to OpenAI, never to Anthropic. Claude receives names, pronouns, notes and the story text. Claude Opus 5.6 requires 30-day data retention.
+- Location and other metadata are removed from photos before they are stored.
+- Deleting a book deletes its photos.
 
 ## Trying the outside services
 

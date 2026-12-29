@@ -14,6 +14,13 @@ const schema = z.object({
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
+  // "fake" returns canned stories without calling any AI service.
+  AI_MODE: z.enum(["live", "fake"]).default("live"),
+  // Set to "off" to stop all AI spending at once.
+  AI_ENABLED: z.enum(["on", "off"]).default("on"),
+  MAX_BOOKS_PER_USER: z.coerce.number().int().positive().default(2),
+  USER_DAILY_USD: z.coerce.number().positive().default(3),
+  SITE_DAILY_USD: z.coerce.number().positive().default(20),
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
 });

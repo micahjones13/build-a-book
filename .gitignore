@@ -43,3 +43,7 @@ next-env.d.ts
 
 # output of the phase 0 scripts (may contain photos of real people)
 /.spike/
+
+# browser tests
+/test-results/
+/playwright-report/

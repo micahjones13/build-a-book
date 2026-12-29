@@ -1,9 +1,10 @@
 import sharp from "sharp";
+import { UserError } from "@/lib/errors";
 
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const MAX_EDGE = 1536;
 
-export class PhotoError extends Error {}
+export class PhotoError extends UserError {}
 
 /**
  * Checks an upload by its contents (not its claimed type) and re-encodes it.

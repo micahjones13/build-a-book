@@ -8,5 +8,6 @@ export default defineConfig({
       "server-only": path.resolve(import.meta.dirname, "tests/empty.ts"),
     },
   },
-  test: { include: ["tests/**/*.test.ts"] },
+  // Tests must never spend money, whatever .env.local says.
+  test: { include: ["tests/**/*.test.ts"], env: { AI_MODE: "fake", MAX_BOOKS_PER_USER: "2", USER_DAILY_USD: "3", SITE_DAILY_USD: "1000", AI_ENABLED: "on" } },
 });

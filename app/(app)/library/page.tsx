@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
+import { ActionButton } from "@/components/action-button";
 import { SignOutButton } from "@/components/sign-out-button";
-import { listBooks } from "@/lib/books/queries";
+import { listBooks, resumePath } from "@/lib/books/queries";
 import { requireUser } from "@/lib/session";
+import { createBook, deleteBook } from "../create/actions";
 
 export const metadata: Metadata = { title: "My books" };
 
@@ -23,12 +26,30 @@ export default function LibraryPage() {
 async function Shelf() {
   const user = await requireUser();
   const books = await listBooks(user.id);
-  if (books.length === 0) {
-    return <p className="toy-box mt-6 p-8 text-lg">Hi {user.name}! Your shelf is empty. Book creation is coming next.</p>;
-  }
   return (
-    <ul className="mt-6 grid gap-6 sm:grid-cols-2 md:grid-cols-3">
-      {books.map((book) => <li key={book.id} className="toy-box p-6 font-display text-xl">{book.title ?? "Untitled book"}</li>)}
-    </ul>
+    <div className="mt-6">
+      {books.length === 0 && <p className="mb-6 text-lg">Hi {user.name}! Your shelf is empty. Let&rsquo;s fill it.</p>}
+      <ActionButton primary busyText="Opening a new book…" action={createBook}>Start a new book</ActionButton>
+      <ul className="mt-10 grid gap-6 sm:grid-cols-2 md:grid-cols-3">
+        {books.map((book) => (
+          <li key={book.id} className="toy-box p-6">
+            <h2 className="text-xl font-semibold">
+              <Link href={resumePath(book)} className="underline underline-offset-4">{book.title ?? "Untitled book"}</Link>
+            </h2>
+            <p className="mt-1 text-muted">{STATUS[book.status]}</p>
+            <ActionButton busyText="Deleting…" confirm="Delete this book and its photos? This can't be undone." action={deleteBook.bind(null, book.id)}>Delete</ActionButton>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
+
+const STATUS = {
+  draft: "Choosing the cast and theme",
+  story_ready: "Story ready to read",
+  approved: "Story approved",
+  illustrating: "Drawing the pictures",
+  ready: "Finished",
+  failed: "Needs another try",
+};
