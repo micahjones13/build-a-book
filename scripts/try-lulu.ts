@@ -1,5 +1,5 @@
 /** Phase 0: confirm our book format in Lulu's sandbox. Creates no print job. */
-import { BOOK_FORMAT } from "@/lib/print/format";
+import { BOOK_FORMAT, COVER } from "@/lib/print/format";
 import { LULU_SANDBOX, LuluClient } from "@/lib/print/lulu";
 
 const { LULU_CLIENT_KEY: clientKey, LULU_CLIENT_SECRET: clientSecret } = process.env;
@@ -10,7 +10,9 @@ if (!clientKey || !clientSecret) {
 
 const lulu = new LuluClient({ baseUrl: LULU_SANDBOX, clientKey, clientSecret });
 const { podPackageId, pageCount } = BOOK_FORMAT;
-console.log("Cover size (pt):", await lulu.coverDimensions(podPackageId, pageCount));
+const size = await lulu.coverDimensions(podPackageId, pageCount);
+const matches = Math.abs(size.width - COVER.width) < 1 && Math.abs(size.height - COVER.height) < 1;
+console.log("Cover size (pt):", size, matches ? "matches ours" : `DOES NOT MATCH ours: ${COVER.width} x ${COVER.height}`);
 console.log("Quote:", JSON.stringify(await lulu.quote({
   podPackageId, pageCount, shippingOption: "MAIL",
   address: {

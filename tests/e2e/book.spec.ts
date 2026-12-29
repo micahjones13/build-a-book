@@ -101,6 +101,14 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await book.getByRole("button", { name: /Version 1/ }).click();
   await expect(picture).toHaveAttribute("src", first!);
 
+  const downloading = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Download my book (PDF)" }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
+  await page.getByText("Files for a print shop").click();
+  const cover = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Cover", exact: true }).click();
+  expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
+
   // Private pictures are private: a visitor without the session gets nothing.
   const visitor = await browser.newContext();
   expect((await visitor.request.get(new URL(first!, page.url()).href)).status()).toBe(404);

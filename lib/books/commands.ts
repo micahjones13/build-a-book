@@ -8,6 +8,7 @@ import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
 import { UserError } from "@/lib/errors";
 import { assertCanCreateBook, assertCanSpend } from "@/lib/limits";
+import { unprintable } from "@/lib/print/text";
 import { deleteFiles, deleteFolder, putFile } from "@/lib/storage";
 import { AGE_RANGES, CHARACTER_TYPES, LIMITS, MAX_CHARACTERS, PRONOUNS, SCENE_COUNT, THEMES } from "./options";
 import { bookFolder, drawingFiles } from "./files";
@@ -91,8 +92,15 @@ export async function deleteBook(userId: string, bookId: string) {
   });
 }
 
+/** Checked before the words are final, while they can still be changed. */
+function assertPrintable(text: string) {
+  const bad = unprintable(text);
+  if (bad.length) throw new UserError(`Our printing font doesn't have ${bad.slice(0, 5).join(" ")}. Please take ${bad.length > 1 ? "them" : "it"} out.`);
+}
+
 export async function addCharacter(userId: string, bookId: string, input: unknown, photo: Buffer, consent: boolean) {
   const character = parse(characterInput, input);
+  assertPrintable(character.name);
   await change(userId, bookId, ["draft"], async (book) => {
     if (!book.photoConsentAt && !consent) throw new UserError("Please confirm that you have permission to use these photos.");
     if (book.cast.length >= MAX_CHARACTERS) throw new UserError(`A book can have up to ${MAX_CHARACTERS} characters.`);
@@ -170,6 +178,7 @@ async function saveStory(book: FullBook, story: Story, extra: Partial<typeof boo
 
 export async function writeStory(userId: string, bookId: string, input: unknown) {
   const setup = parse(setupInput, input);
+  assertPrintable(setup.dedication ?? "");
   await change(userId, bookId, ["draft"], async (book) => {
     if (book.cast.length === 0) throw new UserError("Add at least one character first.");
     // Saved first, so nothing typed is lost if writing fails.
@@ -227,6 +236,7 @@ export async function requestChange(userId: string, bookId: string, wanted: stri
 /** Locks the words. Hand-edited pages are checked and get a matching picture description. */
 export async function approveStory(userId: string, bookId: string) {
   await change(userId, bookId, ["story_ready"], async (book) => {
+    assertPrintable([book.title, ...book.pages.map((p) => p.text)].join("\n"));
     const stale = book.pages.filter((p) => p.briefStale);
     const fresh = new Map<number, { brief: string; cast: number[] }>();
     if (stale.length > 0) {

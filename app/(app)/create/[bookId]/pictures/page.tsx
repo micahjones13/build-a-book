@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { retryPages } from "@/app/(app)/create/actions";
 import { ActionButton } from "@/components/action-button";
+import { DownloadButtons } from "@/components/download-buttons";
 import { FlipBook } from "@/components/flip-book";
 import { RefreshWhile } from "@/components/refresh-while";
 import { Steps } from "@/components/ui";
@@ -13,6 +14,8 @@ import { env } from "@/lib/env";
 import { loadOwnBook } from "../load";
 
 export const metadata: Metadata = { title: "Your book" };
+// Making the print files takes a few seconds, more on a small server.
+export const maxDuration = 120;
 
 export default function PicturesPage({ params }: PageProps<"/create/[bookId]/pictures">) {
   return (
@@ -57,6 +60,7 @@ async function Pictures({ params }: Pick<PageProps<"/create/[bookId]/pictures">,
           </div>
         )}
       <FlipBook bookId={book.id} title={book.title ?? ""} dedication={book.dedication} pages={pages} redrawsLeft={env.MAX_REDRAWS_PER_BOOK - book.redraws} />
+      {book.status === "ready" && <DownloadButtons bookId={book.id} />}
     </>
   );
 }

@@ -10,6 +10,7 @@ import * as commands from "@/lib/books/commands";
 import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
 import { webVersion } from "@/lib/books/files";
 import * as pictures from "@/lib/books/pictures";
+import { preparePdf } from "@/lib/books/print";
 import { loadBook, loadVersions } from "@/lib/books/queries";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { getFile } from "@/lib/storage";
@@ -178,6 +179,33 @@ test("pictures still being drawn count toward the daily limit", async () => {
   await db.update(usageEvents).set({ costMicros: 2_200_000 }).where(and(eq(usageEvents.userId, owner), eq(usageEvents.kind, "test")));
   await pictures.drawBook(owner, bookId);
   await expect(commands.createBook(owner)).resolves.toBeDefined();
+});
+
+test("a finished book downloads, is reused, and is remade when a picture changes", async () => {
+  await expect(preparePdf(owner, bookId, "book")).rejects.toThrow("moved on"); // not finished yet
+  await withPictures();
+  const first = await preparePdf(owner, bookId, "book");
+  const response = await fetch(first);
+  expect(response.headers.get("content-disposition")).toMatch(/^attachment; filename="[a-z0-9-]+\.pdf"$/);
+  expect((await response.text()).startsWith("%PDF")).toBe(true);
+  const file = (url: string) => new URL(url).pathname;
+  expect(file(await preparePdf(owner, bookId, "book"))).toBe(file(first));
+
+  await pictures.redrawPage(owner, bookId, 2, "");
+  await work(queued()[0]);
+  expect(file(await preparePdf(owner, bookId, "book"))).not.toBe(file(first));
+  expect((await fetch(first)).status).toBe(404); // the old copy is gone
+
+  await expect(preparePdf("someone-else", bookId, "book")).rejects.toThrow("couldn't find");
+  await expect(preparePdf(owner, bookId, "../photos")).rejects.toThrow();
+  expect((await fetch(first.split("?")[0])).status).toBe(403); // no signature
+});
+
+test("characters we cannot print are caught while the words can still change", async () => {
+  await commands.reopenStory(owner, bookId);
+  await commands.editTitle(owner, bookId, "Bun 😀");
+  await expect(commands.approveStory(owner, bookId)).rejects.toThrow("😀");
+  expect((await load()).status).toBe("story_ready");
 });
 
 test("photos are deleted after 30 days, drawings are not", async () => {

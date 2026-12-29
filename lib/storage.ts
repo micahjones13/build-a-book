@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, NotFound, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "./env";
 
@@ -21,9 +21,20 @@ export async function getFile(key: string): Promise<Buffer> {
   return Buffer.from(await Body.transformToByteArray());
 }
 
+export async function fileExists(key: string) {
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket, Key: key }));
+    return true;
+  } catch (error) {
+    if (error instanceof NotFound) return false;
+    throw error;
+  }
+}
+
 /** Files are private. Outside services, such as the printer, get a link that expires. */
-export function signedUrl(key: string, expiresInSeconds = 300) {
-  return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: expiresInSeconds });
+export function signedUrl(key: string, expiresInSeconds = 300, downloadAs?: string) {
+  const ResponseContentDisposition = downloadAs && `attachment; filename="${downloadAs}"`;
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key, ResponseContentDisposition }), { expiresIn: expiresInSeconds });
 }
 
 export async function deleteFiles(keys: string[]) {

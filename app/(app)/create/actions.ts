@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import * as commands from "@/lib/books/commands";
 import * as pictures from "@/lib/books/pictures";
+import { preparePdf } from "@/lib/books/print";
 import { MAX_PHOTO_BYTES } from "@/lib/books/photo";
 import { UserError } from "@/lib/errors";
 import { requireUser } from "@/lib/session";
@@ -116,4 +117,10 @@ export async function redrawPage(bookId: string, page: number, note: string) {
 
 export async function chooseVersion(bookId: string, page: number, illustrationId: string) {
   return run((userId) => pictures.chooseVersion(userId, bookId, page, illustrationId));
+}
+
+export async function downloadPdf(bookId: string, file: string): Promise<Result & { url?: string }> {
+  let url: string | undefined;
+  const result = await run(async (userId) => { url = await preparePdf(userId, bookId, file); });
+  return { ...result, url };
 }

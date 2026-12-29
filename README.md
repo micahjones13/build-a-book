@@ -2,7 +2,7 @@
 
 Turn photos of a child and their favorite toys into an illustrated storybook that a parent can review, edit and (in demo mode) order in print.
 
-**Status:** parents can sign up, add a cast with photos, have a story written and edited, approve each illustrated character, and get a fully illustrated book to flip through and redraw page by page. PDFs and orders are next.
+**Status:** parents can sign up, add a cast with photos, have a story written and edited, approve each illustrated character, get a fully illustrated book to flip through and redraw page by page, and download it as a PDF to read or as print-ready files. Orders are next.
 
 ## Run it locally
 
@@ -35,4 +35,4 @@ Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https
 ## Trying the outside services
 
 - `npm run try:images -- photo.jpg Maya child bunny.jpg Bun toy` tests whether characters stay recognizable. It needs `OPENAI_API_KEY`, costs real money, and sends the photos to OpenAI. Results go to `.spike/`, which git ignores.
-- `npm run try:lulu` checks the book format and price in Lulu's sandbox. It creates no print job.
+- `npm run try:lulu` checks the book format, cover size and price in Lulu's sandbox. It creates no print job.
