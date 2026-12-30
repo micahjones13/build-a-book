@@ -22,6 +22,20 @@
       "when": 1798565913116,
       "tag": "0002_pictures",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798601132010,
+      "tag": "0003_orders_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798601133279,
+      "tag": "0004_orders",
+      "breakpoints": true
     }
   ]
 }

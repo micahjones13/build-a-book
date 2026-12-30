@@ -72,7 +72,7 @@ export const characterType = pgEnum("character_type", ["child", "toy", "pet", "o
 // "drawing" covers waiting in the queue too.
 export const drawState = pgEnum("draw_state", ["idle", "drawing", "failed"]);
 export const orderStatus = pgEnum("order_status", [
-  "awaiting_payment", "paid", "submitted", "in_production", "shipped", "canceled", "failed",
+  "awaiting_payment", "paid", "submitted", "in_production", "shipped", "canceled", "refunded",
 ]);
 
 // What is being drawn for a character sheet or a page right now. A result is
@@ -155,9 +155,8 @@ export type ShippingAddress = {
   street1: string;
   street2?: string;
   city: string;
-  stateCode?: string;
+  stateCode: string;
   postcode: string;
-  countryCode: string;
   phone: string;
 };
 
@@ -167,18 +166,21 @@ export const orders = pgTable("orders", {
   bookId: uuid().references(() => books.id, { onDelete: "set null" }),
   userId: text().references(() => user.id, { onDelete: "set null" }),
   status: orderStatus().notNull().default("awaiting_payment"),
+  title: text().notNull(),
   address: jsonb().$type<ShippingAddress>().notNull(),
   shippingOption: text().notNull(),
-  printCents: integer().notNull(),
+  // What the buyer pays for the book, tax and our share included.
+  bookCents: integer().notNull(),
   shippingCents: integer().notNull(),
   totalCents: integer().notNull(),
   currency: text().notNull().default("usd"),
   stripeSessionId: text().unique(),
-  luluJobId: text().unique(),
+  stripePaymentId: text(),
+  printJobId: text().unique(),
   trackingUrl: text(),
   createdAt,
   updatedAt,
-}, (t) => [index().on(t.userId)]);
+}, (t) => [index().on(t.userId), index().on(t.status)]);
 
 // One row per paid AI call, in millionths of a dollar. Drives spending limits.
 export const usageEvents = pgTable("usage_events", {
@@ -190,10 +192,3 @@ export const usageEvents = pgTable("usage_events", {
   costMicros: integer().notNull(),
   createdAt,
 }, (t) => [index().on(t.userId, t.createdAt), index().on(t.createdAt)]);
-
-// Processed webhook ids, so a repeated delivery does nothing.
-export const webhookEvents = pgTable("webhook_events", {
-  id: text().primaryKey(),
-  source: text().notNull(),
-  createdAt,
-});

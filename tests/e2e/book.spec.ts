@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { Client } from "pg";
 import sharp from "sharp";
+import Stripe from "stripe";
 
 const email = `e2e-${Date.now()}@example.com`;
 
@@ -18,6 +19,7 @@ async function emailedLink(request: APIRequestContext, subject: string) {
 test.afterAll(async () => {
   const db = new Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
+  await db.query('delete from orders using "user" where orders.user_id = "user".id and "user".email = $1', [email]);
   await db.query('delete from "user" where email = $1', [email]);
   await db.end();
 });
@@ -108,6 +110,33 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   const cover = page.waitForEvent("download", { timeout: 20_000 });
   await page.getByRole("button", { name: "Cover", exact: true }).click();
   expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
+
+  await page.getByRole("link", { name: "Order a printed book" }).click();
+  await page.getByLabel("Full name").fill("Sam Reader");
+  await page.getByLabel("Street address").fill("1 Main St");
+  await page.getByLabel("City").fill("Albany");
+  await page.getByLabel("State").selectOption("NY");
+  await page.getByLabel("ZIP code").fill("12207");
+  await page.getByLabel(/Phone/).fill("518-555-0100");
+  await page.getByRole("button", { name: "See prices" }).click();
+  await page.getByText("Overnight").click();
+  await expect(page.getByRole("button", { name: "Continue to payment, $65.79" })).toBeVisible();
+  await page.getByText("Standard mail").click();
+  await shot("6-order");
+  await page.getByRole("button", { name: "Continue to payment, $33.95" }).click();
+  await expect(page.getByRole("heading", { name: "Waiting for payment" })).toBeVisible({ timeout: 20_000 });
+
+  // The real payment page is Stripe's, so stand in for the message it sends.
+  const orderId = page.url().split("/").pop()!;
+  const payload = JSON.stringify({ id: "evt_1", object: "event", type: "checkout.session.completed", data: { object: { id: `fake_${orderId}_3395` } } });
+  const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: "whsec_test" });
+  expect((await request.post("/api/webhooks/stripe", { data: payload, headers: { "stripe-signature": signature, "content-type": "application/json" } })).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "At the printer" })).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(2_100); // the pretend printer needs two seconds
+  await page.getByRole("button", { name: "Check for news" }).click();
+  await expect(page.getByRole("heading", { name: "Shipped" })).toBeVisible();
+  await shot("7-shipped");
+  await emailedLink(request, "Your book has shipped");
 
   // Private pictures are private: a visitor without the session gets nothing.
   const visitor = await browser.newContext();

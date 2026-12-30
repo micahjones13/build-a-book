@@ -16,6 +16,15 @@ export const drawingRequested = eventType("drawing/requested", {
   }),
 });
 
+export const orderChanged = eventType("order/changed", {
+  schema: z.object({ orderId: z.string(), status: z.enum(["paid", "shipped", "refunded"]) }),
+});
+
+export async function announceOrder(orderId: string, status: "paid" | "shipped" | "refunded") {
+  // The event id makes a repeated send harmless.
+  await inngest.send(orderChanged.create({ orderId, status }, { id: `${orderId}-${status}` }));
+}
+
 export type DrawingJob = Parameters<typeof drawingRequested.create>[0];
 
 export async function enqueueDrawings(jobs: DrawingJob[]) {

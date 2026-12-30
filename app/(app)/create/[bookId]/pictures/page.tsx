@@ -11,6 +11,7 @@ import { isDrawing } from "@/lib/books/draw-state";
 import { fileUrl, webVersion } from "@/lib/books/files";
 import { loadVersions, resumePath } from "@/lib/books/queries";
 import { env } from "@/lib/env";
+import { orderingEnabled } from "@/lib/orders/orders";
 import { loadOwnBook } from "../load";
 
 export const metadata: Metadata = { title: "Your book" };
@@ -60,7 +61,7 @@ async function Pictures({ params }: Pick<PageProps<"/create/[bookId]/pictures">,
           </div>
         )}
       <FlipBook bookId={book.id} title={book.title ?? ""} dedication={book.dedication} pages={pages} redrawsLeft={env.MAX_REDRAWS_PER_BOOK - book.redraws} />
-      {book.status === "ready" && <DownloadButtons bookId={book.id} />}
+      {book.status === "ready" && <DownloadButtons bookId={book.id} canOrder={orderingEnabled} />}
     </>
   );
 }

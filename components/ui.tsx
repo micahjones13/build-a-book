@@ -21,3 +21,12 @@ export function Steps({ current }: { current: 1 | 2 | 3 | 4 | 5 }) {
     </ol>
   );
 }
+
+export function DemoNotice({ card }: { card?: boolean }) {
+  return (
+    <p className="my-6 rounded-xl border-2 border-ink bg-yellow px-4 py-3">
+      <strong>This is a demo.</strong> Nothing is charged and no book is shipped.
+      {card && <> At checkout, use the test card <strong>4242 4242 4242 4242</strong> with any future date and any code. Don&rsquo;t enter a real card.</>}
+    </p>
+  );
+}

@@ -17,29 +17,33 @@ const LAYOUT_VERSION = 1;
 
 const printFile = z.enum(["book", "interior", "cover"]) satisfies z.ZodType<PrintFile>;
 
-/** Makes a PDF of a finished book, or reuses the last one if nothing changed. Returns a download link. */
+/** A download link for a PDF of a finished book. */
 export async function preparePdf(userId: string, bookId: string, wanted: unknown) {
   const file = printFile.parse(wanted);
-  return change(userId, bookId, ["ready"], async (book) => {
-    const { title, dedication } = book;
-    const words = {
-      title: title ?? "",
-      dedication,
-      names: book.cast.map((c) => c.name),
-      pages: book.pages.map((p) => ({ text: p.text, picture: p.selectedIllustrationId })),
-    };
-    const version = createHash("sha256").update(JSON.stringify([LAYOUT_VERSION, words])).digest("hex").slice(0, 32);
-    const folder = `${bookFolder(book.id)}print/${file}/`;
-    const key = `${folder}${version}.pdf`;
-    if (!(await fileExists(key))) {
-      const [cover, ...pictures] = await loadPictures(book, file);
-      const scenes = file === "cover" ? [] : pictures.map((picture, i) => ({ text: book.pages[i + 1].text, picture }));
-      const pdf = await renderPdf(file, { ...words, cover, scenes });
-      await deleteFolder(folder); // out-of-date copies
-      await putFile(key, pdf, "application/pdf");
-    }
-    return signedUrl(key, 300, `${slug(words.title)}${file === "book" ? "" : `-${file}`}.pdf`);
-  });
+  return change(userId, bookId, ["ready"], async (book) =>
+    signedUrl(await makePdf(book, file), 300, `${slug(book.title ?? "")}${file === "book" ? "" : `-${file}`}.pdf`));
+}
+
+/** Makes the PDF, or reuses the last one if nothing changed. Returns where it is stored. */
+export async function makePdf(book: FullBook, file: PrintFile) {
+  const { title, dedication } = book;
+  const words = {
+    title: title ?? "",
+    dedication,
+    names: book.cast.map((c) => c.name),
+    pages: book.pages.map((p) => ({ text: p.text, picture: p.selectedIllustrationId })),
+  };
+  const version = createHash("sha256").update(JSON.stringify([LAYOUT_VERSION, words])).digest("hex").slice(0, 32);
+  const folder = `${bookFolder(book.id)}print/${file}/`;
+  const key = `${folder}${version}.pdf`;
+  if (!(await fileExists(key))) {
+    const [cover, ...pictures] = await loadPictures(book, file);
+    const scenes = file === "cover" ? [] : pictures.map((picture, i) => ({ text: book.pages[i + 1].text, picture }));
+    const pdf = await renderPdf(file, { ...words, cover, scenes });
+    await deleteFolder(folder); // out-of-date copies
+    await putFile(key, pdf, "application/pdf");
+  }
+  return key;
 }
 
 /** The chosen picture for the cover and each page, as JPEGs sized for where they will be used. */

@@ -22,8 +22,24 @@ const schema = z.object({
   MAX_REDRAWS_PER_BOOK: z.coerce.number().int().nonnegative().default(10),
   USER_DAILY_USD: z.coerce.number().positive().default(3),
   SITE_DAILY_USD: z.coerce.number().positive().default(20),
+  // off: no ordering. fake: everything pretend, for tests. rehearsal: real test
+  // payments and real prices, but printing is pretend. sandbox: Lulu's sandbox
+  // gets the job too, which needs file storage it can reach from the internet.
+  ORDER_MODE: z.enum(["off", "fake", "rehearsal", "sandbox"]).default("off"),
+  // Added to the printer's price.
+  ORDER_MARKUP_CENTS: z.coerce.number().int().nonnegative().default(1000),
+  // This is a demo, so a live key is refused.
+  STRIPE_SECRET_KEY: z.preprocess((v) => v || undefined, z.string().regex(/^(sk|rk)_test_/).optional()),
+  STRIPE_WEBHOOK_SECRET: optional,
+  LULU_CLIENT_KEY: optional,
+  LULU_CLIENT_SECRET: optional,
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
+}).superRefine((env, ctx) => {
+  if (env.ORDER_MODE !== "rehearsal" && env.ORDER_MODE !== "sandbox") return;
+  for (const name of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "LULU_CLIENT_KEY", "LULU_CLIENT_SECRET"] as const) {
+    if (!env[name]) ctx.addIssue({ code: "custom", path: [name], message: "Needed for orders" });
+  }
 });
 
 const result = schema.safeParse(process.env);

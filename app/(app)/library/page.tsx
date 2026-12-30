@@ -15,6 +15,7 @@ export default function LibraryPage() {
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-4xl font-bold">My books</h1>
         <div className="flex items-center gap-5">
+          <Link href="/orders" className="font-semibold text-blue underline">Orders</Link>
           <Link href="/account" className="font-semibold text-blue underline">Account</Link>
           <SignOutButton />
         </div>

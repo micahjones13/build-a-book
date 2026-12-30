@@ -46,6 +46,10 @@ export async function deleteFiles(keys: string[]) {
   }
 }
 
+export async function copyFile(from: string, to: string) {
+  await putFile(to, await getFile(from), "application/pdf");
+}
+
 /** Deletes everything under a prefix, such as "books/<id>/". */
 export async function deleteFolder(prefix: string) {
   if (!prefix.endsWith("/")) throw new Error("A folder prefix must end with a slash");

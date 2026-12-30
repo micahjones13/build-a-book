@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { DeleteAccount } from "@/components/password-forms";
 import { PHOTO_DAYS } from "@/lib/books/retention";
+import { hasOpenOrders } from "@/lib/orders/orders";
 import { requireUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Account" };
@@ -19,10 +20,15 @@ export default function AccountPage() {
       <section className="toy-box mt-8 p-6">
         <h2 className="text-2xl font-semibold">Delete your account</h2>
         <p className="mt-2">This permanently removes your account, books, photos and pictures. We&rsquo;ll email you a link to confirm.</p>
-        <DeleteAccount />
+        <Suspense fallback={<p className="mt-4">Loading…</p>}><Deletion /></Suspense>
       </section>
     </div>
   );
+}
+
+async function Deletion() {
+  const { id } = await requireUser();
+  return (await hasOpenOrders(id)) ? <p className="mt-4 font-semibold">You have a book being printed. You can delete your account once it ships.</p> : <DeleteAccount />;
 }
 
 async function Details() {

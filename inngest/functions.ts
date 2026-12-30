@@ -2,7 +2,8 @@ import { cron } from "inngest";
 import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { UserError } from "@/lib/errors";
-import { drawingRequested, inngest } from "./client";
+import { checkOpenOrders, emailBuyer, refundOrder, sendToPrinter } from "@/lib/orders/orders";
+import { drawingRequested, inngest, orderChanged } from "./client";
 
 const drawPicture = inngest.createFunction(
   {
@@ -33,4 +34,29 @@ const expirePhotos = inngest.createFunction(
   ({ step }) => step.run("delete", () => deleteOldPhotos()),
 );
 
-export const functions = [drawPicture, expirePhotos];
+const printOrder = inngest.createFunction(
+  {
+    id: "print-order",
+    triggers: [orderChanged],
+    concurrency: { key: "event.data.orderId", limit: 1 },
+    retries: 4,
+    // Paid but not printable: give the money back.
+    onFailure: ({ event }) => refundOrder(event.data.event.data.orderId),
+  },
+  async ({ event, step }) => {
+    if (event.data.status === "paid") await step.run("send", () => sendToPrinter(event.data.orderId));
+  },
+);
+
+// Separate from printing, so a mail problem never causes a refund.
+const emailOrder = inngest.createFunction(
+  { id: "email-order", triggers: [orderChanged] },
+  ({ event, step }) => step.run("email", () => emailBuyer(event.data.orderId, event.data.status)),
+);
+
+const checkOrders = inngest.createFunction(
+  { id: "check-orders", triggers: [cron("*/15 * * * *")] },
+  ({ step }) => step.run("check", () => checkOpenOrders()),
+);
+
+export const functions = [drawPicture, expirePhotos, printOrder, emailOrder, checkOrders];

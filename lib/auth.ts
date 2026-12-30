@@ -5,6 +5,7 @@ import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { deleteAllFiles } from "./books/commands";
+import { removeOrders } from "./orders/orders";
 import { sendEmail } from "./email";
 import { env } from "./env";
 
@@ -51,7 +52,10 @@ export const auth = betterAuth({
       },
       // The database removes the rows; files need removing by hand, and first,
       // so a failure here leaves the account in place to try again.
-      beforeDelete: (user) => deleteAllFiles(user.id),
+      beforeDelete: async (user) => {
+        await removeOrders(user.id);
+        await deleteAllFiles(user.id);
+      },
     },
   },
   socialProviders: googleEnabled
