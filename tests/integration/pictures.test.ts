@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import sharp from "sharp";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { db } from "@/db";
+import { books, characters, usageEvents, user } from "@/db/schema";
+import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
+import { FakeIllustrator } from "@/lib/ai/fake";
+import * as commands from "@/lib/books/commands";
+import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
+import { webVersion } from "@/lib/books/files";
+import * as pictures from "@/lib/books/pictures";
+import { preparePdf } from "@/lib/books/print";
+import { loadBook, loadVersions } from "@/lib/books/queries";
+import { deleteOldPhotos } from "@/lib/books/retention";
+import { getFile } from "@/lib/storage";
+
+vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn() }));
+
+const owner = `test-${randomUUID()}`;
+let photo: Buffer;
+let bookId: string;
+const load = async () => (await loadBook(owner, bookId))!;
+
+/** The jobs handed to the queue since last asked. */
+function queued(): DrawingJob[] {
+  const jobs = vi.mocked(enqueueDrawings).mock.calls.flatMap(([batch]) => batch);
+  vi.mocked(enqueueDrawings).mockClear();
+  return jobs;
+}
+async function work(job: DrawingJob) {
+  const result = await draw(job);
+  if (result) await saveDrawing(job, result);
+}
+async function clear() {
+  for (const b of await db.query.books.findMany({ where: eq(books.userId, owner) })) await commands.deleteBook(owner, b.id);
+  await db.delete(usageEvents).where(eq(usageEvents.userId, owner));
+}
+
+beforeAll(async () => {
+  photo = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#2b7a4b" } }).jpeg().toBuffer();
+  await db.insert(user).values({ id: owner, name: "Test", email: `${owner}@example.com` });
+});
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  vi.mocked(enqueueDrawings).mockReset().mockResolvedValue(undefined);
+  await clear();
+  bookId = await commands.createBook(owner);
+  await commands.addCharacter(owner, bookId, { name: "Bun", type: "toy", pronouns: "he/him", note: "" }, photo, true);
+  await commands.writeStory(owner, bookId, { theme: "space", ageRange: "4-6", idea: "", dedication: "" });
+  await commands.approveStory(owner, bookId);
+});
+afterAll(async () => {
+  await clear();
+  await db.delete(user).where(eq(user.id, owner));
+});
+
+async function withSheet() {
+  await pictures.drawCharacters(owner, bookId);
+  await Promise.all(queued().map(work));
+  await pictures.approveSheet(owner, bookId, (await load()).cast[0].id);
+}
+async function withPictures() {
+  await withSheet();
+  await pictures.drawBook(owner, bookId);
+  for (const job of queued()) await work(job);
+}
+
+test("the book waits for approved characters, then finishes when every page is drawn", async () => {
+  await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("approve every character");
+  await withSheet();
+  await pictures.drawBook(owner, bookId);
+  const jobs = queued();
+  expect(jobs).toHaveLength(11);
+  await work(jobs[0]);
+  expect((await load()).status).toBe("illustrating");
+  // The rest finish at the same moment; exactly one of them must complete the book.
+  await Promise.all(jobs.slice(1).map(work));
+  const book = await load();
+  expect(book.status).toBe("ready");
+  expect(book.pages.every((p) => p.selectedIllustrationId && p.drawState === "idle")).toBe(true);
+});
+
+test("one failed page is retried without redrawing the finished ones", async () => {
+  await withSheet();
+  await pictures.drawBook(owner, bookId);
+  const [unlucky, ...rest] = queued();
+  for (const job of rest) await work(job);
+  await failDrawing(unlucky, "We couldn't draw this one.");
+  expect((await load()).status).toBe("illustrating");
+
+  const drawScene = vi.spyOn(FakeIllustrator.prototype as unknown as { draw(): Promise<unknown> }, "draw");
+  await pictures.retryPages(owner, bookId);
+  const retry = queued();
+  expect(retry.map((j) => j.targetId)).toEqual([unlucky.targetId]);
+  await work(retry[0]);
+  expect(drawScene).toHaveBeenCalledTimes(1);
+  expect((await load()).status).toBe("ready");
+  // The original job turning up late changes nothing and pays for nothing.
+  expect(await draw(unlucky)).toBeNull();
+});
+
+test("saving twice keeps one version and its files", async () => {
+  await withSheet();
+  await pictures.drawBook(owner, bookId);
+  const [job] = queued();
+  const result = (await draw(job))!;
+  await saveDrawing(job, result);
+  await saveDrawing(job, result);
+  const book = await load();
+  expect((await loadVersions(book)).get(job.targetId)).toHaveLength(1);
+  await getFile(result.key);
+  await getFile(webVersion(result.key));
+});
+
+test("redrawing keeps the old version, which can be chosen again", async () => {
+  await withPictures();
+  const before = (await load()).pages[3];
+  await pictures.redrawPage(owner, bookId, 3, "Make the moon bigger");
+  await expect(pictures.redrawPage(owner, bookId, 3, "")).rejects.toThrow("already drawing");
+  const [job] = queued();
+  expect(job.change).toBe("Make the moon bigger");
+  await work(job);
+  expect((await load()).pages[3].selectedIllustrationId).toBe(job.jobId);
+  await pictures.chooseVersion(owner, bookId, 3, before.selectedIllustrationId!);
+  expect((await load()).pages[3].selectedIllustrationId).toBe(before.selectedIllustrationId);
+  // A picture from another page is not a version of this one.
+  await expect(pictures.chooseVersion(owner, bookId, 4, before.selectedIllustrationId!)).rejects.toThrow("couldn't find");
+});
+
+test("redraws are limited, and unsuitable notes are refused without using one", async () => {
+  await withPictures();
+  await expect(pictures.redrawPage(owner, bookId, 1, "UNSUITABLE")).rejects.toThrow("children's book");
+  expect((await load()).redraws).toBe(0);
+  await db.update(books).set({ redraws: 10 }).where(eq(books.id, bookId));
+  await expect(pictures.redrawPage(owner, bookId, 1, "")).rejects.toThrow("all 10 redraws");
+});
+
+test("a new sheet replaces the old file and needs approving again", async () => {
+  await withSheet();
+  const old = (await load()).cast[0];
+  await pictures.redrawSheet(owner, bookId, old.id, "");
+  await work(queued()[0]);
+  const fresh = (await load()).cast[0];
+  expect(fresh.sheetApproved).toBe(false);
+  await getFile(fresh.sheetKey!);
+  await expect(getFile(old.sheetKey!)).rejects.toThrow();
+});
+
+test("deleting a book mid-drawing leaves no files behind but still counts the cost", async () => {
+  await withSheet();
+  await pictures.drawBook(owner, bookId);
+  const [job] = queued();
+  const result = (await draw(job))!;
+  await commands.deleteBook(owner, bookId);
+  // Put the file back, as if the upload had landed just after the delete.
+  const { putFile } = await import("@/lib/storage");
+  await putFile(result.key, Buffer.from("late"), "image/png");
+  await saveDrawing(job, result);
+  await expect(getFile(result.key)).rejects.toThrow();
+  expect(await db.query.usageEvents.findMany({ where: eq(usageEvents.userId, owner) })).not.toHaveLength(0);
+});
+
+test("a queue outage leaves pages ready to retry, not stuck", async () => {
+  await withSheet();
+  vi.mocked(enqueueDrawings).mockRejectedValueOnce(new Error("queue down"));
+  await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("queue down");
+  queued(); // forget the batch that was never sent
+  expect((await load()).pages.every((p) => p.drawState === "failed")).toBe(true);
+  await pictures.retryPages(owner, bookId);
+  expect(queued()).toHaveLength(11);
+});
+
+test("pictures still being drawn count toward the daily limit", async () => {
+  await withSheet();
+  await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 2_400_000 });
+  await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("today's limit"); // 2.40 + 11 x 0.065 > 3
+  expect((await load()).status).toBe("approved");
+  await db.update(usageEvents).set({ costMicros: 2_200_000 }).where(and(eq(usageEvents.userId, owner), eq(usageEvents.kind, "test")));
+  await pictures.drawBook(owner, bookId);
+  await expect(commands.createBook(owner)).resolves.toBeDefined();
+});
+
+test("a finished book downloads, is reused, and is remade when a picture changes", async () => {
+  await expect(preparePdf(owner, bookId, "book")).rejects.toThrow("moved on"); // not finished yet
+  await withPictures();
+  const first = await preparePdf(owner, bookId, "book");
+  const response = await fetch(first);
+  expect(response.headers.get("content-disposition")).toMatch(/^attachment; filename="[a-z0-9-]+\.pdf"$/);
+  expect((await response.text()).startsWith("%PDF")).toBe(true);
+  const file = (url: string) => new URL(url).pathname;
+  expect(file(await preparePdf(owner, bookId, "book"))).toBe(file(first));
+
+  await pictures.redrawPage(owner, bookId, 2, "");
+  await work(queued()[0]);
+  expect(file(await preparePdf(owner, bookId, "book"))).not.toBe(file(first));
+  expect((await fetch(first)).status).toBe(404); // the old copy is gone
+
+  await expect(preparePdf("someone-else", bookId, "book")).rejects.toThrow("couldn't find");
+  await expect(preparePdf(owner, bookId, "../photos")).rejects.toThrow();
+  expect((await fetch(first.split("?")[0])).status).toBe(403); // no signature
+});
+
+test("characters we cannot print are caught while the words can still change", async () => {
+  await commands.reopenStory(owner, bookId);
+  await commands.editTitle(owner, bookId, "Bun 😀");
+  await expect(commands.approveStory(owner, bookId)).rejects.toThrow("😀");
+  expect((await load()).status).toBe("story_ready");
+});
+
+test("photos are deleted after 30 days, drawings are not", async () => {
+  await withSheet();
+  const { id, photoKey, sheetKey } = (await load()).cast[0];
+  const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+  await db.update(characters).set({ photoUploadedAt: daysAgo(29) }).where(eq(characters.id, id));
+  await deleteOldPhotos();
+  await getFile(photoKey!);
+  await db.update(characters).set({ photoUploadedAt: daysAgo(31) }).where(eq(characters.id, id));
+  await deleteOldPhotos();
+  await expect(getFile(photoKey!)).rejects.toThrow();
+  await getFile(sheetKey!);
+  expect((await load()).cast[0].photoKey).toBeNull();
+});

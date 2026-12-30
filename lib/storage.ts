@@ -1,136 +1,62 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { v4 as uuidv4 } from 'uuid';
+import "server-only";
+import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, NotFound, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { env } from "./env";
 
-// Create S3 client
-const s3Client = new S3Client({
-  region: process.env.AWS_REGION || 'us-east-1',
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-  },
+const s3 = new S3Client({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  forcePathStyle: true,
+  credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
 });
+const Bucket = env.S3_BUCKET;
 
-export class StorageService {
-  /**
-   * Upload image to S3
-   */
-  static async uploadImage(
-    file: Buffer,
-    fileName: string,
-    contentType: string,
-    folder: string = 'book-images'
-  ): Promise<string> {
-    try {
-      const key = `${folder}/${uuidv4()}-${fileName}`;
-      
-      const command = new PutObjectCommand({
-        Bucket: process.env.AWS_BUCKET_NAME!,
-        Key: key,
-        Body: file,
-        ContentType: contentType,
-        ACL: 'public-read',
-      });
+export async function putFile(key: string, body: Buffer, contentType: string) {
+  await s3.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
+}
 
-      await s3Client.send(command);
-      
-      // Construct the public URL
-      const region = process.env.AWS_REGION || 'us-east-1';
-      const bucketName = process.env.AWS_BUCKET_NAME!;
-      return `https://${bucketName}.s3.${region}.amazonaws.com/${key}`;
-    } catch (error) {
-      console.error('Error uploading image to S3:', error);
-      throw new Error('Failed to upload image');
-    }
+export async function getFile(key: string): Promise<Buffer> {
+  const { Body } = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+  if (!Body) throw new Error(`Empty file: ${key}`);
+  return Buffer.from(await Body.transformToByteArray());
+}
+
+export async function fileExists(key: string) {
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket, Key: key }));
+    return true;
+  } catch (error) {
+    if (error instanceof NotFound) return false;
+    throw error;
   }
+}
 
-  /**
-   * Upload file from FormData
-   */
-  static async uploadFileFromFormData(
-    formData: FormData,
-    fieldName: string,
-    folder: string = 'book-images'
-  ): Promise<string> {
-    try {
-      const file = formData.get(fieldName) as File;
-      if (!file) {
-        throw new Error('No file provided');
-      }
+/** Files are private. Outside services, such as the printer, get a link that expires. */
+export function signedUrl(key: string, expiresInSeconds = 300, downloadAs?: string) {
+  const ResponseContentDisposition = downloadAs && `attachment; filename="${downloadAs}"`;
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key, ResponseContentDisposition }), { expiresIn: expiresInSeconds });
+}
 
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const fileName = file.name;
-      const contentType = file.type;
-
-      return await this.uploadImage(buffer, fileName, contentType, folder);
-    } catch (error) {
-      console.error('Error uploading file from FormData:', error);
-      throw error;
-    }
+export async function deleteFiles(keys: string[]) {
+  // S3 accepts at most 1000 keys per request.
+  for (let i = 0; i < keys.length; i += 1000) {
+    const Objects = keys.slice(i, i + 1000).map((Key) => ({ Key }));
+    const { Errors } = await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }));
+    if (Errors?.length) throw new Error(`Could not delete ${Errors.length} file(s)`);
   }
+}
 
-  /**
-   * Delete image from S3
-   */
-  static async deleteImage(imageUrl: string): Promise<void> {
-    try {
-      const url = new URL(imageUrl);
-      const key = url.pathname.substring(1); // Remove leading slash
+export async function copyFile(from: string, to: string) {
+  await putFile(to, await getFile(from), "application/pdf");
+}
 
-      const command = new DeleteObjectCommand({
-        Bucket: process.env.AWS_BUCKET_NAME!,
-        Key: key,
-      });
-
-      await s3Client.send(command);
-    } catch (error) {
-      console.error('Error deleting image from S3:', error);
-      throw new Error('Failed to delete image');
-    }
-  }
-
-  /**
-   * Generate presigned URL for direct upload (alternative approach)
-   */
-  static async generatePresignedUploadUrl(
-    fileName: string,
-    contentType: string,
-    folder: string = 'book-images'
-  ): Promise<{ uploadUrl: string; fileUrl: string }> {
-    try {
-      const key = `${folder}/${uuidv4()}-${fileName}`;
-      
-      const command = new PutObjectCommand({
-        Bucket: process.env.AWS_BUCKET_NAME!,
-        Key: key,
-        ContentType: contentType,
-      });
-
-      const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 300 }); // 5 minutes
-      const fileUrl = `https://${process.env.AWS_BUCKET_NAME}.s3.${process.env.AWS_REGION || 'us-east-1'}.amazonaws.com/${key}`;
-
-      return { uploadUrl, fileUrl };
-    } catch (error) {
-      console.error('Error generating presigned URL:', error);
-      throw new Error('Failed to generate upload URL');
-    }
-  }
-
-  /**
-   * Validate image file
-   */
-  static validateImageFile(file: File): { valid: boolean; error?: string } {
-    const maxSize = 10 * 1024 * 1024; // 10MB
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-
-    if (file.size > maxSize) {
-      return { valid: false, error: 'File size must be less than 10MB' };
-    }
-
-    if (!allowedTypes.includes(file.type)) {
-      return { valid: false, error: 'File must be a JPEG, PNG, or WebP image' };
-    }
-
-    return { valid: true };
+/** Deletes everything under a prefix, such as "books/<id>/". */
+export async function deleteFolder(prefix: string) {
+  if (!prefix.endsWith("/")) throw new Error("A folder prefix must end with a slash");
+  for (;;) {
+    // Always the first page: earlier results are gone by the next loop.
+    const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: prefix }));
+    if (Contents.length === 0) return;
+    await deleteFiles(Contents.map((file) => file.Key!));
   }
 }

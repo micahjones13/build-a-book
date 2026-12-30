@@ -1,236 +1,91 @@
-# Build-A-Book 📚
+# Build-a-Book
 
-A modern web application that allows users to create custom children's books using AI. Users can upload character photos, describe their story plot, and receive a professionally illustrated PDF book featuring their custom characters.
+Turn photos of a child and their favorite toys into an illustrated storybook that a parent can review, edit, download and (in demo mode) order in print.
 
-## Features
+![Nora in a yellow raincoat holds a knitted dinosaur up to a smiling star](public/sample/page-0.webp)
 
-- **AI-Powered Story Generation**: GPT-4 creates engaging, age-appropriate stories
-- **Custom Character Integration**: Upload photos to create personalized characters
-- **DALL-E 3 Illustrations**: Beautiful, consistent illustrations for each page
-- **Hybrid Authentication**: Guest mode with optional account creation
-- **Stripe Payment Integration**: Secure checkout and payment processing
-- **PDF Generation**: High-resolution, print-ready book downloads
-- **Playful UI/UX**: Modern, toy-store inspired design
-- **Mobile Responsive**: Works perfectly on all devices
+1. **Add the cast.** Up to four photos of children, toys or pets, each with a name.
+2. **Read the story.** Claude writes ten pages. The parent edits any of them, and nothing is drawn until they approve the words.
+3. **Meet the characters.** Each photo becomes a storybook character to approve or redraw.
+4. **Turn the pages.** Every scene is drawn from the approved characters, so they look the same throughout. Any page can be redrawn, and older versions are kept.
+5. **Keep it.** Download a PDF to read, get print-ready files, or order a hardcover through Stripe and Lulu in test mode.
 
-## Tech Stack
+Built with Next.js 16, React 19, TypeScript, Tailwind, Postgres with Drizzle, Better Auth, Inngest, Claude, GPT Image, Stripe and Lulu. The sample book on the home page was drawn by this code (`npm run make:sample`).
 
-- **Frontend**: Next.js 16, React 19, TypeScript, Tailwind CSS
-- **Backend**: Next.js API Routes
-- **Database**: Vercel Postgres (or Supabase)
-- **AI**: OpenAI SDK (GPT-4, DALL-E 3)
-- **Payment**: Stripe
-- **Storage**: AWS S3 (or Cloudinary)
-- **PDF Generation**: @react-pdf/renderer
+## How it fits together
 
-## Getting Started
+```mermaid
+flowchart LR
+  parent([Parent]) --> app[Next.js app]
+  app <--> db[(Postgres)]
+  app <--> files[(Private file storage)]
+  app -- "names, notes, story" --> claude[Claude]
+  app -- "draw this" --> jobs[Inngest jobs]
+  jobs -- "photos, scenes" --> openai[GPT Image]
+  jobs --> files
+  jobs --> db
+  app -- checkout --> stripe[Stripe]
+  stripe -- "paid" --> app
+  app -- "order paid" --> jobs
+  jobs -- "print files, address" --> lulu[Lulu]
+```
 
-### Prerequisites
+## Choices worth explaining
 
-- Node.js 18+ 
-- npm or yarn
-- OpenAI API key
-- Stripe account
-- AWS S3 bucket (or Cloudinary account)
-- Vercel Postgres database (or Supabase)
+- **Approve the words before drawing.** Pictures are most of a book's $0.80 cost, and words are quick to change.
+- **One reference drawing per character.** Drawing every scene straight from a photo makes a character drift. Drawing from one approved illustration keeps them consistent, and the parent gets to correct it once.
+- **The app sets the text, never the image model.** Words stay correct, editable and sharp in print.
+- **Drawing runs in background jobs.** Each page is its own job, so one failure doesn't lose the rest. Drawing and saving are separate steps, so a database hiccup never pays for the same picture twice.
+- **The database decides, not the message.** Payment messages can repeat, arrive late or arrive out of order. Each one only prompts the app to look up the real state, and a status can move only from the one expected.
+- **Enlarged 1024px pictures for print.** Full-size drawing cost about 2.5 times as much, and side by side the difference was small.
+- **Fakes for every paid service.** The whole flow, from sign-up to a shipped order, runs in tests without spending anything.
+- **A code to make books.** Strangers can't spend the budget, and there are also limits per person and per day. `lib/access.ts` is the one place that decides, so paying for a book could unlock it later.
 
-### Installation
+## Run it locally
 
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd build-a-book
-   ```
+Needs Node 22 and Docker.
 
-2. **Install dependencies**
-   ```bash
-   npm install
-   ```
+```bash
+nvm use
+npm install
+cp .env.example .env.local
+npm run services      # Postgres, file storage and a mail catcher, in Docker
+npm run setup         # create tables and the storage bucket
+npm run dev
+```
 
-3. **Set up environment variables**
-   ```bash
-   cp .env.example .env.local
-   ```
-   
-   Fill in your environment variables:
-   ```env
-   # OpenAI Configuration
-   OPENAI_API_KEY=your_openai_api_key_here
-   
-   # Database Configuration
-   POSTGRES_URL=your_vercel_postgres_url_here
-   
-   # Stripe Configuration
-   STRIPE_SECRET_KEY=your_stripe_secret_key_here
-   STRIPE_PUBLISHABLE_KEY=your_stripe_publishable_key_here
-   STRIPE_WEBHOOK_SECRET=your_stripe_webhook_secret_here
-   
-   # AWS S3 Configuration
-   AWS_ACCESS_KEY_ID=your_aws_access_key_here
-   AWS_SECRET_ACCESS_KEY=your_aws_secret_key_here
-   AWS_BUCKET_NAME=your_s3_bucket_name_here
-   AWS_REGION=us-east-1
-   
-   # Application Configuration
-   NEXT_PUBLIC_APP_URL=http://localhost:3000
-   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=your_stripe_publishable_key_here
-   
-   # Book Configuration
-   BOOK_PRICE=2499
-   BOOK_CURRENCY=usd
-   ```
+Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. Pictures need `OPENAI_API_KEY` in `.env.local`. To work without either, set `AI_MODE=fake` there for a free canned story and placeholder pictures.
 
-4. **Set up the database**
-   ```bash
-   # Run the database initialization
-   npm run db:init
-   ```
+`npm run dev` starts the app at http://localhost:3200 and the background job server that draws pictures, with a dashboard at http://localhost:8288. Sign-up emails are caught at http://localhost:8025, not sent.
 
-5. **Start the development server**
-   ```bash
-   npm run dev
-   ```
+## Ordering
 
-6. **Open your browser**
-   Navigate to [http://localhost:3000](http://localhost:3000)
+Ordering is off until you set `ORDER_MODE` in `.env.local`; `.env.example` explains the choices. It only ever runs in test mode: live Stripe keys are refused and Lulu's address is its sandbox.
 
-## Database Setup
+1. The buyer's address goes to Lulu for live prices. The server prices the order again before taking payment, so a browser cannot change the amount.
+2. The exact print files are saved with the order, then the buyer pays on Stripe's page.
+3. Stripe's message to `/api/webhooks/stripe` starts printing. Each message is only a prompt: the app reads the payment's current state from Stripe, so repeated, late or out-of-order messages are harmless. A check every 15 minutes covers missed ones.
+4. A background job sends the order to Lulu, first looking for a job from an earlier attempt so a book is never printed twice. If it cannot be printed, the buyer is refunded.
 
-The application uses a hybrid authentication system with the following tables:
+Lulu's prices already include the sales tax it charges us, so prices are shown tax-included and Stripe Tax is not used.
 
-- **users**: Optional user accounts (nullable)
-- **books**: Book records with session_id for guest users
-- **characters**: Character images and details
-- **pages**: Story pages with text and images
-- **orders**: Payment and purchase records
+## Putting it online
 
-To initialize the database, the `DatabaseService.initializeTables()` method will create all necessary tables and indexes.
+See [DEPLOY.md](DEPLOY.md).
 
-## API Endpoints
+## Checks
 
-### Books
-- `POST /api/books/create` - Create a new book
-- `GET /api/books` - List books by session or user
-- `GET /api/books/[id]` - Get book details
-- `POST /api/books/[id]/generate` - Generate story with GPT-4
-- `POST /api/books/[id]/generate-images` - Generate illustrations with DALL-E
-- `GET /api/books/[id]/pdf` - Download PDF
+`npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (both need the Docker services; the browser test also needs `npm run build` first). Tests use canned stories and pictures and never call a paid service.
 
-### Characters
-- `POST /api/characters/upload` - Upload character image
-- `PATCH /api/characters/[id]` - Update character details
-- `GET /api/books/[id]/characters` - Get book characters
+## Privacy
 
-### Payment
-- `POST /api/checkout` - Create Stripe checkout session
-- `POST /api/webhooks/stripe` - Handle Stripe webhooks
+- Photos go only to OpenAI, never to Anthropic. Claude receives names, pronouns, notes and the story text. Claude Opus 5.6 requires 30-day data retention.
+- Location and other metadata are removed from photos before they are stored.
+- Original photos are deleted 30 days after upload. Deleting a book or an account deletes its photos and pictures right away.
+- Orders send the delivery address and phone number to Lulu, and the email address to Stripe. Deleting an account deletes its orders.
+- Pictures are served only to the signed-in owner of the book.
 
-## User Flow
+## Trying the outside services
 
-1. **Landing Page**: User sees the homepage with features and pricing
-2. **Create Book**: User fills out story details (title, plot, age range, themes)
-3. **Add Characters**: User uploads 1-3 character photos
-4. **Review & Generate**: User reviews details and triggers AI generation
-5. **Story Generation**: GPT-4 creates the story and splits into pages
-6. **Image Generation**: DALL-E 3 creates illustrations for each page
-7. **Preview**: User can preview the complete book
-8. **Checkout**: User enters email and proceeds to Stripe checkout
-9. **Purchase**: After payment, user can download the PDF
-
-## Hybrid Authentication
-
-The app supports both guest users and registered users:
-
-- **Guest Mode**: Books are linked by `session_id` stored in browser localStorage
-- **Checkout**: Email is collected for purchase records and future access
-- **Optional Account**: Users can create accounts later to access purchase history
-- **Session Migration**: Guest books can be transferred to user accounts
-
-## Customization
-
-### Themes and Age Ranges
-Edit the `THEMES` and `AGE_RANGES` arrays in `/app/create/page.tsx` to customize available options.
-
-### Pricing
-Update the `BOOK_PRICE` environment variable and pricing display in components.
-
-### AI Prompts
-Modify prompts in `/lib/openai.ts` to adjust story generation and image creation.
-
-### Styling
-The design system is defined in `/app/globals.css` with custom CSS variables and Tailwind classes.
-
-## Deployment
-
-### Vercel (Recommended)
-
-1. **Connect to Vercel**
-   ```bash
-   npx vercel
-   ```
-
-2. **Set environment variables** in Vercel dashboard
-
-3. **Set up Vercel Postgres** database
-
-4. **Deploy**
-   ```bash
-   npx vercel --prod
-   ```
-
-### Other Platforms
-
-The app can be deployed to any platform that supports Next.js:
-- Netlify
-- Railway
-- AWS Amplify
-- DigitalOcean App Platform
-
-## Environment Variables Reference
-
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `OPENAI_API_KEY` | OpenAI API key for GPT-4 and DALL-E | Yes |
-| `POSTGRES_URL` | Database connection string | Yes |
-| `STRIPE_SECRET_KEY` | Stripe secret key | Yes |
-| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key | Yes |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook secret | Yes |
-| `AWS_ACCESS_KEY_ID` | AWS access key | Yes |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret key | Yes |
-| `AWS_BUCKET_NAME` | S3 bucket name | Yes |
-| `AWS_REGION` | AWS region | Yes |
-| `NEXT_PUBLIC_APP_URL` | Public app URL | Yes |
-| `BOOK_PRICE` | Book price in cents | No (default: 2499) |
-| `BOOK_CURRENCY` | Currency code | No (default: usd) |
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Support
-
-For support, email support@buildabook.com or create an issue in the repository.
-
-## Roadmap
-
-- [ ] User accounts and authentication
-- [ ] Book editing and regeneration
-- [ ] Multiple book formats (hardcover, paperback)
-- [ ] Print-on-demand integration
-- [ ] Multi-language support
-- [ ] Advanced character customization
-- [ ] Book sharing and social features
-- [ ] Analytics dashboard
-- [ ] Mobile app
-
----
-
-Built with ❤️ for creating magical stories for children everywhere.
+- `npm run try:images -- photo.jpg Maya child bunny.jpg Bun toy` tests whether characters stay recognizable. It needs `OPENAI_API_KEY`, costs real money, and sends the photos to OpenAI. Results go to `.spike/`, which git ignores.
+- `npm run try:lulu` checks the book format, cover size and price in Lulu's sandbox. It creates no print job.

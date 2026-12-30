@@ -1,0 +1,61 @@
+"use client";
+
+/* eslint-disable @next/next/no-img-element -- private files, checked per request */
+import { chooseVersion, redrawPage } from "@/app/(app)/create/actions";
+import { BookView } from "./book-view";
+import { RedrawForm } from "./redraw-form";
+import { ErrorText } from "./ui";
+import { useAction } from "./use-action";
+
+export type BookPage = {
+  number: number;
+  text: string;
+  drawing: boolean;
+  error: string | null;
+  selected: string | null;
+  versions: { id: string; url: string }[];
+};
+
+type Props = { bookId: string; title: string; dedication: string | null; redrawsLeft: number; pages: BookPage[] };
+
+export function FlipBook({ bookId, title, dedication, redrawsLeft, pages }: Props) {
+  const shown = pages.map(({ text, drawing, selected, versions }) => {
+    const url = versions.find((v) => v.id === selected)?.url;
+    const note = drawing ? (url ? "Drawing a new version…" : "Drawing…") : url ? undefined : "This picture didn’t work out.";
+    return { text, url, note };
+  });
+  return (
+    <BookView title={title} dedication={dedication} pages={shown}>
+      {(at) => {
+        const page = pages[at];
+        const name = at === 0 ? "the cover" : `page ${at}`;
+        return (
+          <>
+            <ErrorText>{page.error}</ErrorText>
+            {page.versions.length > 1 && <Versions bookId={bookId} page={page} name={name} />}
+            {shown[at].url && !page.drawing && <RedrawForm subject={name} left={redrawsLeft} send={(note) => redrawPage(bookId, page.number, note)} />}
+          </>
+        );
+      }}
+    </BookView>
+  );
+}
+
+function Versions({ bookId, page, name }: { bookId: string; page: BookPage; name: string }) {
+  const { busy, error, run } = useAction();
+  return (
+    <div>
+      <h3 className="font-semibold">Choose a version</h3>
+      <div className="mt-2 flex flex-wrap gap-3">
+        {page.versions.map((version, i) => (
+          <button key={version.id} type="button" disabled={busy} aria-pressed={version.id === page.selected}
+            className="size-20 cursor-pointer overflow-hidden rounded-xl border-3 border-ink aria-pressed:border-red aria-pressed:outline-3 aria-pressed:outline-yellow"
+            onClick={() => run(() => chooseVersion(bookId, page.number, version.id))}>
+            <img src={version.url} alt={`Version ${i + 1} of ${name}`} className="size-full object-cover" />
+          </button>
+        ))}
+      </div>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}

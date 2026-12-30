@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "drizzle-kit migrate && next build",
+  "ignoreCommand": "[ \"$VERCEL_ENV\" != production ]"
+}
