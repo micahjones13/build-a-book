@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ActionButton } from "@/components/action-button";
 import { SignOutButton } from "@/components/sign-out-button";
+import { CodeForm } from "@/components/code-form";
+import { canMakeBooks } from "@/lib/access";
 import { listBooks, resumePath } from "@/lib/books/queries";
 import { requireUser } from "@/lib/session";
 import { createBook, deleteBook } from "../create/actions";
@@ -29,11 +31,13 @@ export default function LibraryPage() {
 
 async function Shelf() {
   const user = await requireUser();
-  const books = await listBooks(user.id);
+  const [books, allowed] = await Promise.all([listBooks(user.id), canMakeBooks(user.id)]);
   return (
     <div className="mt-6">
       {books.length === 0 && <p className="mb-6 text-lg">Hi {user.name}! Your shelf is empty. Let&rsquo;s fill it.</p>}
-      <ActionButton primary busyText="Opening a new book…" action={createBook}>Start a new book</ActionButton>
+      {allowed
+        ? <ActionButton primary busyText="Opening a new book…" action={createBook}>Start a new book</ActionButton>
+        : <CodeForm />}
       <ul className="mt-10 grid gap-6 sm:grid-cols-2 md:grid-cols-3">
         {books.map((book) => (
           <li key={book.id} className="toy-box p-6">

@@ -17,7 +17,8 @@
     "try:lulu": "tsx --env-file=.env.local scripts/try-lulu.ts",
     "test:e2e": "node --env-file=.env.local node_modules/@playwright/test/cli.js test",
     "jobs": "inngest-cli dev --host 127.0.0.1 --no-discovery --log-level warn -u http://localhost:3200/api/inngest",
-    "payments": "node --env-file=.env.local scripts/payments.mjs"
+    "payments": "node --env-file=.env.local scripts/payments.mjs",
+    "make:sample": "tsx --env-file=.env.local scripts/make-sample.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

@@ -18,6 +18,8 @@ const schema = z.object({
   AI_MODE: z.enum(["live", "fake"]).default("live"),
   // Set to "off" to stop all AI spending at once.
   AI_ENABLED: z.enum(["on", "off"]).default("on"),
+  // When set, making a book needs this code. Reading the sample never does.
+  BOOK_CODE: z.preprocess((v) => v || undefined, z.string().min(8).optional()),
   MAX_BOOKS_PER_USER: z.coerce.number().int().positive().default(2),
   MAX_REDRAWS_PER_BOOK: z.coerce.number().int().nonnegative().default(10),
   USER_DAILY_USD: z.coerce.number().positive().default(3),

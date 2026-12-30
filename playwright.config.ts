@@ -13,7 +13,7 @@ export default defineConfig({
       command: "npx next start -p 3100",
       url,
       // Never spends money, whatever .env.local says.
-      env: { APP_URL: url, AI_MODE: "fake", AI_ENABLED: "on", INNGEST_DEV: jobs, SITE_DAILY_USD: "1000", ORDER_MODE: "fake", STRIPE_WEBHOOK_SECRET: "whsec_test" },
+      env: { APP_URL: url, AI_MODE: "fake", AI_ENABLED: "on", BOOK_CODE: "", INNGEST_DEV: jobs, SITE_DAILY_USD: "1000", ORDER_MODE: "fake", STRIPE_WEBHOOK_SECRET: "whsec_test" },
     },
     {
       // Its own ports, so it can run beside `npm run dev`.

@@ -4,6 +4,7 @@ import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { books, bookStatus, characters, pages, usageEvents } from "@/db/schema";
+import { canMakeBooks } from "@/lib/access";
 import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
 import { UserError } from "@/lib/errors";
@@ -79,6 +80,7 @@ export async function deleteAllFiles(userId: string) {
 }
 
 export async function createBook(userId: string) {
+  if (!(await canMakeBooks(userId))) throw new UserError("Making a book needs a code. Enter yours on the My books page.");
   await assertCanCreateBook(userId);
   const [book] = await db.insert(books).values({ userId }).returning({ id: books.id });
   return book.id;

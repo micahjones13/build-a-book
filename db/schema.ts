@@ -15,6 +15,9 @@ export const user = pgTable("user", {
   email: text().notNull().unique(),
   emailVerified: boolean().notNull().default(false),
   image: text(),
+  // Ours, not Better Auth's: who may make books, and wrong codes tried.
+  canMakeBooks: boolean().notNull().default(false),
+  codeTries: integer().notNull().default(0),
   createdAt,
   updatedAt,
 });

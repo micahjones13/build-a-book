@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
+import { redeemCode } from "@/lib/access";
 import * as commands from "@/lib/books/commands";
 import * as pictures from "@/lib/books/pictures";
 import { preparePdf } from "@/lib/books/print";
@@ -32,6 +33,10 @@ export async function createBook(): Promise<Result> {
   const result = await run(async (userId) => { id = await commands.createBook(userId); });
   if (id) redirect(`/create/${id}/cast`);
   return result;
+}
+
+export async function enterBookCode(form: FormData) {
+  return run((userId) => redeemCode(userId, String(form.get("code") ?? "")));
 }
 
 export async function deleteBook(bookId: string) {

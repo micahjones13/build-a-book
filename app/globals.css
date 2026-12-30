@@ -10,6 +10,8 @@
   --color-blue: #1f5fbf;
   --color-yellow: #ffc93c;
   --color-green: #2b7a4b;
+  --color-night: #16306f;
+  --color-shelf: #8a5228;
   --font-sans: var(--font-body), system-ui, sans-serif;
   --font-display: var(--font-heading), system-ui, sans-serif;
 }
@@ -32,6 +34,19 @@
 @utility toy-box {
   @apply rounded-3xl border-3 border-ink bg-paper;
   box-shadow: 6px 6px 0 var(--color-yellow);
+}
+
+/* A hardcover lying at a slight angle: hinge on the left, pages showing at the right and bottom. */
+@utility book {
+  position: relative;
+  rotate: 2deg;
+  overflow: hidden;
+  border-radius: 6px 12px 12px 6px;
+  background: var(--color-yellow);
+  box-shadow: 5px 5px 0 #fffdf7, 7px 7px 0 #d9cfb8, 12px 12px 0 #e0a91f, 30px 34px 0 rgb(8 18 48 / 0.45);
+  transition: rotate 0.2s;
+  &::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 26px; background: linear-gradient(90deg, rgb(0 0 0 / 0.22), rgb(255 255 255 / 0.18) 60%, rgb(0 0 0 / 0.2)); }
+  &:hover { rotate: 0deg; }
 }
 
 @media (prefers-reduced-motion: reduce) {
