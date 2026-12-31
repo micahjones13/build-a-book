@@ -4,7 +4,7 @@ export const metadata: Metadata = { title: "Privacy", description: "What Build-a
 
 const sections: [string, string[]][] = [
   ["Your photos", [
-    "Photos go to OpenAI, which draws your characters from them. We ask OpenAI not to store the pictures. It may keep records for up to 30 days to check for misuse.",
+    "Photos go to OpenAI, which draws your characters from them. We swap your characters’ names for words like “the child” in what we send with them. We ask OpenAI not to store the pictures. It may keep records for up to 30 days to check for misuse.",
     "Before we save a photo, we remove hidden details such as where it was taken.",
     "We delete original photos 30 days after you upload them. The drawings stay until you delete the book.",
     "Only you can see your photos and books. You need to be signed in to open them.",

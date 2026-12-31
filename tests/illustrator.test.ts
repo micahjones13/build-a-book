@@ -15,7 +15,7 @@ test("sends references as JSON, opts out of storage, and adds up the cost", asyn
       });
     },
   });
-  const who = { name: "Bun", type: "toy" as const };
+  const who = { label: "the toy", type: "toy" as const };
   const drawing = await new OpenAIIllustrator(client).drawScene("Bun naps.", [{ who, sheet: Buffer.from("a") }, { who, sheet: Buffer.from("b") }]);
 
   expect(sent?.url).toMatch(/\/images\/edits$/);
@@ -32,7 +32,7 @@ test("a revision sends the current picture last, and a refusal gets a friendly m
     apiKey: "test", maxRetries: 0,
     fetch: async (_, init) => { images = JSON.parse(String(init?.body)).images; return Response.json(body, { status }); },
   });
-  const cast = [{ who: { name: "Bun", type: "toy" as const }, sheet: Buffer.from("sheet") }];
+  const cast = [{ who: { label: "the toy", type: "toy" as const }, sheet: Buffer.from("sheet") }];
   const revision = { image: Buffer.from("current"), change: "bluer sky" };
   const ok = client(200, { created: 0, data: [{ b64_json: "cG5n" }] });
   await new OpenAIIllustrator(ok).drawScene("Bun naps.", cast, { revision });

@@ -27,7 +27,7 @@ flowchart LR
   app <--> files[(Private file storage)]
   app -- "names, notes, story" --> claude[Claude]
   app -- "draw this" --> jobs[Inngest jobs]
-  jobs -- "photos, scenes" --> openai[GPT Image]
+  jobs -- "photos, scenes, no names" --> openai[GPT Image]
   jobs --> files
   jobs --> db
   app -- checkout --> stripe[Stripe]
