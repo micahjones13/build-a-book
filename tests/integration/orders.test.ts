@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { db } from "@/db";
 import { books, characters, illustrations, orders, pages, user } from "@/db/schema";
-import { announceOrder } from "@/inngest/client";
+import { announceOrder, announceProblem } from "@/inngest/client";
 import * as commands from "@/lib/books/commands";
 import { orderFolder } from "@/lib/books/files";
 import * as shop from "@/lib/orders/orders";
@@ -14,7 +14,7 @@ import { payments, type Checkout } from "@/lib/orders/payments";
 import { printer, toStatus } from "@/lib/orders/printer";
 import { fileExists, putFile } from "@/lib/storage";
 
-vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceOrder: vi.fn() }));
+vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceOrder: vi.fn(), announceProblem: vi.fn() }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn() }));
 
 const buyer = { id: `test-${randomUUID()}`, email: `${randomUUID()}@example.com` };
@@ -36,7 +36,9 @@ beforeAll(async () => {
     await db.update(pages).set({ selectedIllustrationId: picture.id }).where(eq(pages.id, page.id));
   }
   await db.update(books).set({ status: "ready", title: "Bun Naps" }).where(eq(books.id, bookId));
-});
+  // The first order makes the print files, which takes seconds on a busy machine. Later ones reuse them.
+  await place();
+}, 60_000);
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(announceOrder).mockReset().mockResolvedValue(undefined);
@@ -181,6 +183,29 @@ test("the webhook only accepts messages signed by Stripe", async () => {
   // If printing could not be started, Stripe must hear an error so it tries again.
   vi.mocked(announceOrder).mockRejectedValueOnce(new Error("queue down"));
   await expect(send(sign("whsec_test"))).rejects.toThrow("queue down");
+});
+
+test("a book can't be deleted while the printer still needs its files", async () => {
+  const order = await paid();
+  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("on its way to the printer");
+  await shop.sendToPrinter(order.id);
+  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("on its way to the printer");
+  expect(await fileExists(`${orderFolder(bookId, order.id)}cover.pdf`)).toBe(true);
+});
+
+test("the owner hears about stuck orders and failed checks, without private details", async () => {
+  const stuck = await paid();
+  await db.update(orders).set({ createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }).where(eq(orders.id, stuck.id));
+  await shop.checkOpenOrders();
+  expect(announceProblem).toHaveBeenCalledWith("A paid order hasn't reached the printer", stuck.id);
+
+  await shop.sendToPrinter(stuck.id);
+  vi.mocked(announceProblem).mockClear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(printer(), "status").mockRejectedValue(new Error("Bad address: 1 Main St"));
+  await shop.checkOpenOrders();
+  expect(announceProblem).toHaveBeenCalledWith("An order couldn't be checked", undefined);
+  expect(JSON.stringify(vi.mocked(announceProblem).mock.calls)).not.toContain("Main St");
 });
 
 test("reads Lulu's statuses", () => {

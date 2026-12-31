@@ -25,6 +25,14 @@ export async function announceOrder(orderId: string, status: "paid" | "shipped" 
   await inngest.send(orderChanged.create({ orderId, status }, { id: `${orderId}-${status}` }));
 }
 
+export const problemFound = eventType("problem/found", {
+  schema: z.object({ what: z.string(), id: z.string().optional() }),
+});
+
+export async function announceProblem(what: string, id?: string) {
+  await inngest.send(problemFound.create({ what, id }));
+}
+
 export type DrawingJob = Parameters<typeof drawingRequested.create>[0];
 
 export async function enqueueDrawings(jobs: DrawingJob[]) {

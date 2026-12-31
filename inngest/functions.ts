@@ -3,7 +3,8 @@ import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { UserError } from "@/lib/errors";
 import { checkOpenOrders, emailBuyer, refundOrder, sendToPrinter } from "@/lib/orders/orders";
-import { drawingRequested, inngest, orderChanged } from "./client";
+import { emailOwner, report } from "@/lib/report";
+import { drawingRequested, inngest, orderChanged, problemFound } from "./client";
 
 const drawPicture = inngest.createFunction(
   {
@@ -11,7 +12,11 @@ const drawPicture = inngest.createFunction(
     triggers: [drawingRequested],
     concurrency: 5,
     retries: 2,
-    onFailure: ({ event }) => failDrawing(event.data.event.data, "We couldn't draw this one. Please try again."),
+    onFailure: async ({ event, error }) => {
+      const job = event.data.event.data;
+      await failDrawing(job, "We couldn't draw this one. Please try again.");
+      await report("A picture couldn't be drawn", error, job.bookId);
+    },
   },
   async ({ event, step }) => {
     // Two steps, so a database hiccup while saving never pays for a second drawing.
@@ -30,7 +35,12 @@ const drawPicture = inngest.createFunction(
 );
 
 const expirePhotos = inngest.createFunction(
-  { id: "delete-old-photos", triggers: [cron("0 9 * * *")] },
+  {
+    id: "delete-old-photos",
+    triggers: [cron("0 9 * * *")],
+    // The privacy page promises this, so a failure must not go unnoticed.
+    onFailure: ({ error }) => report("Old photos weren't deleted", error),
+  },
   ({ step }) => step.run("delete", () => deleteOldPhotos()),
 );
 
@@ -50,7 +60,11 @@ const printOrder = inngest.createFunction(
 
 // Separate from printing, so a mail problem never causes a refund.
 const emailOrder = inngest.createFunction(
-  { id: "email-order", triggers: [orderChanged] },
+  {
+    id: "email-order",
+    triggers: [orderChanged],
+    onFailure: ({ event, error }) => report("An order email wasn't sent", error, event.data.event.data.orderId),
+  },
   ({ event, step }) => step.run("email", () => emailBuyer(event.data.orderId, event.data.status)),
 );
 
@@ -59,4 +73,10 @@ const checkOrders = inngest.createFunction(
   ({ step }) => step.run("check", () => checkOpenOrders()),
 );
 
-export const functions = [drawPicture, expirePhotos, printOrder, emailOrder, checkOrders];
+const alertOwner = inngest.createFunction(
+  // A fault that repeats sends one email an hour, not hundreds.
+  { id: "alert-owner", triggers: [problemFound], rateLimit: { key: "event.data.what", limit: 1, period: "1h" } },
+  ({ event, step }) => step.run("email", () => emailOwner(event.data.what, event.data.id)),
+);
+
+export const functions = [drawPicture, expirePhotos, printOrder, emailOrder, checkOrders, alertOwner];

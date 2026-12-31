@@ -8,6 +8,7 @@ import * as pictures from "@/lib/books/pictures";
 import { preparePdf } from "@/lib/books/print";
 import { MAX_PHOTO_BYTES } from "@/lib/books/photo";
 import { UserError } from "@/lib/errors";
+import { report } from "@/lib/report";
 import { requireUser } from "@/lib/session";
 
 export type Result = { error?: string };
@@ -21,7 +22,7 @@ async function run(work: (userId: string) => Promise<unknown>): Promise<Result> 
   } catch (error) {
     unstable_rethrow(error);
     if (error instanceof UserError) return { error: error.message };
-    console.error(error);
+    await report("Something a visitor did failed", error);
     return { error: "Something went wrong on our side. Please try again." };
   } finally {
     refresh();

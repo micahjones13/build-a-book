@@ -32,13 +32,14 @@ Do these in any order. Paste the values straight into Vercel (step 2), not into 
 | `SMTP_URL`, `EMAIL_FROM` | from the email service |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | the live site's own keys |
 | `BOOK_CODE` | the code that lets someone make a book, 8 characters or more |
+| `ALERT_EMAIL` | optional: your address, to hear about failed drawings, orders and pages |
 | `SITE_DAILY_USD` | `5` |
 | `ORDER_MODE` | `off` for now |
 
 Leave out `INNGEST_DEV` and `AI_MODE`.
 
-3. Install Inngest's Vercel integration. It adds its own two keys and finds the jobs after each deploy. If Vercel's Deployment Protection covers the production address, Inngest needs a bypass key.
-4. Deploy, then check that Inngest lists the app with seven functions.
+3. Install Inngest's Vercel integration. It adds its own two keys. It can't find the jobs by itself, because it uses each deploy's own address, which Vercel keeps private. `.github/workflows/sync-jobs.yml` does that after each deploy instead; change the address in it to your site's.
+4. Deploy, then check that Inngest lists the app's functions.
 
 ## 3. Turn on ordering
 

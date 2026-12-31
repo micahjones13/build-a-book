@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { UserError } from "@/lib/errors";
 import type { Quote } from "@/lib/orders/options";
 import * as orders from "@/lib/orders/orders";
+import { report } from "@/lib/report";
 import { requireUser } from "@/lib/session";
 
 type Result = { error?: string };
@@ -13,7 +14,7 @@ async function run<T>(work: () => Promise<T>): Promise<Result & { value?: T }> {
     return { value: await work() };
   } catch (error) {
     if (error instanceof UserError) return { error: error.message };
-    console.error(error);
+    await report("Something a visitor did failed", error);
     return { error: "Something went wrong on our side. Please try again." };
   }
 }
