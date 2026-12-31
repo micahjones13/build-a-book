@@ -34,7 +34,7 @@ export default function PrivacyPage() {
           {lines.map((line) => <p key={line} className="mt-2 text-lg">{line}</p>)}
         </section>
       ))}
-      <p className="mt-8 text-lg">Questions? <a href="https://github.com/micahjones13/build-a-book/issues" className="font-semibold text-blue underline">Ask on GitHub</a>. That page is public, so leave out anything private.</p>
+      <p className="mt-8 text-lg">Questions about your photos or details? Email <a href="mailto:hello@build-a-book.store" className="font-semibold text-blue underline">hello@build-a-book.store</a>.</p>
     </div>
   );
 }
