@@ -1,9 +1,9 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, bookStatus, characters, pages, usageEvents } from "@/db/schema";
+import { books, bookStatus, characters, orders, pages, usageEvents } from "@/db/schema";
 import { canMakeBooks } from "@/lib/access";
 import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
@@ -88,6 +88,10 @@ export async function createBook(userId: string) {
 
 export async function deleteBook(userId: string, bookId: string) {
   await change(userId, bookId, [...bookStatus.enumValues], async (book) => {
+    // The printer still has to collect the files.
+    if (await db.$count(orders, and(eq(orders.bookId, book.id), inArray(orders.status, ["paid", "submitted"])))) {
+      throw new UserError("This book is on its way to the printer. You can delete it once printing starts.");
+    }
     // Files go first: if this fails the book is still listed and can be retried.
     await deleteFolder(bookFolder(book.id));
     await db.delete(books).where(eq(books.id, book.id));

@@ -12,6 +12,7 @@ import { makePdf } from "@/lib/books/print";
 import { sendEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
+import { report } from "@/lib/report";
 import { copyFile, deleteFolder, signedUrl } from "@/lib/storage";
 import { ADDRESS_LIMITS, SHIPPING_LABELS, STATES, type Quote } from "./options";
 import { payments } from "./payments";
@@ -145,6 +146,7 @@ export async function refundOrder(orderId: string) {
   if (await setStatus(order.id, OPEN, "refunded")) {
     await deleteOrderFiles(order);
     await announceOrder(order.id, "refunded");
+    await report("An order was refunded because it couldn't be printed", undefined, order.id);
   }
 }
 
@@ -160,16 +162,18 @@ export async function checkPrinting(order: Order) {
 
 /** Catches anything a webhook missed. */
 export async function checkOpenOrders() {
-  const [unpaid, printing] = await Promise.all([
+  const [unpaid, printing, stuck] = await Promise.all([
     db.query.orders.findMany({ where: and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, new Date(Date.now() - 10 * 60 * 1000))) }),
     db.query.orders.findMany({ where: inArray(orders.status, ["submitted", "in_production"]) }),
+    db.query.orders.findMany({ where: and(eq(orders.status, "paid"), lt(orders.createdAt, new Date(Date.now() - 60 * 60 * 1000))) }),
   ]);
+  for (const order of stuck) await report("A paid order hasn't reached the printer", undefined, order.id);
   const checks = await Promise.allSettled([
     ...unpaid.filter((o) => o.stripeSessionId).map((o) => checkPayment(o.stripeSessionId!)),
     ...printing.map(checkPrinting),
   ]);
   // One bad order must not hide the rest.
-  for (const check of checks) if (check.status === "rejected") console.error("Order check failed", check.reason);
+  for (const check of checks) if (check.status === "rejected") await report("An order couldn't be checked", check.reason);
 }
 
 const EMAILS = {

@@ -1,0 +1,11 @@
+# Tells Inngest about the current background jobs after each production deploy.
+# Its Vercel integration can't: it uses each deploy's own address, which is private.
+name: Sync jobs
+on: status
+permissions: {}
+jobs:
+  sync:
+    if: github.event.context == 'Vercel' && github.event.state == 'success' && contains(github.event.branches.*.name, 'main')
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl --fail-with-body --silent --show-error --max-time 60 --retry 4 --retry-delay 10 --retry-all-errors -X PUT https://build-a-book.store/api/inngest

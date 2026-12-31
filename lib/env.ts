@@ -9,6 +9,8 @@ const schema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32),
   SMTP_URL: z.url(),
   EMAIL_FROM: z.string().min(1),
+  // Where to send a note when something breaks.
+  ALERT_EMAIL: z.preprocess((v) => v || undefined, z.email().optional()),
   S3_ENDPOINT: z.url(),
   S3_REGION: z.string().min(1),
   S3_BUCKET: z.string().min(1),

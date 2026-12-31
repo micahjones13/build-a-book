@@ -15,7 +15,7 @@ import { loadBook, loadVersions } from "@/lib/books/queries";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { getFile } from "@/lib/storage";
 
-vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn() }));
+vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceProblem: vi.fn() }));
 
 const owner = `test-${randomUUID()}`;
 let photo: Buffer;
