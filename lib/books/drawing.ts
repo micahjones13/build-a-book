@@ -1,11 +1,12 @@
 import "server-only";
-import { and, eq, isNull, notExists } from "drizzle-orm";
+import { and, asc, eq, isNull, notExists } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { books, characters, illustrations, pages, usageEvents } from "@/db/schema";
 import type { DrawingJob } from "@/inngest/client";
 import { illustrator } from "@/lib/ai";
-import type { CastMember, Drawing } from "@/lib/ai/types";
+import { nameless } from "@/lib/ai/nameless";
+import type { Drawing } from "@/lib/ai/types";
 import { UserError } from "@/lib/errors";
 import { assertAIEnabled } from "@/lib/limits";
 import { deleteFiles, getFile, putFile } from "@/lib/storage";
@@ -16,7 +17,16 @@ import { bookFolder, drawingFiles, webVersion } from "./files";
 export type DrawingResult = { key: string; model: string; costMicros: number };
 
 const done = { drawState: "idle", drawJobId: null, drawStartedAt: null, drawError: null } as const;
-const describe = (c: typeof characters.$inferSelect): CastMember => ({ name: c.name, type: c.type, note: c.note ?? undefined });
+
+/** The whole cast, since a picture's description can mention someone who isn't in it. */
+async function castOf(bookId: string) {
+  const everyone = await db.query.characters.findMany({ where: eq(characters.bookId, bookId), orderBy: [asc(characters.createdAt), asc(characters.id)] });
+  const { subjects, hide } = nameless(everyone.map((c) => ({ name: c.name, type: c.type, note: c.note ?? undefined })));
+  return { hide, find: (id: string) => {
+    const i = everyone.findIndex((c) => c.id === id);
+    return i < 0 ? undefined : { who: subjects[i], sheetKey: everyone[i].sheetKey };
+  } };
+}
 
 /** Draws, records the cost and stores the files. Null means the job is no longer wanted. */
 export async function draw(job: DrawingJob): Promise<DrawingResult | null> {
@@ -43,25 +53,26 @@ async function drawSheet(job: DrawingJob): Promise<Drawing | null> {
   const character = await db.query.characters.findFirst({ where: and(eq(characters.id, job.targetId), eq(characters.drawJobId, job.jobId)) });
   if (!character) return null;
   if (!character.photoKey) throw new UserError("This photo has been deleted. Please start over and add it again.");
-  const revision = job.change && character.sheetKey ? { image: await getFile(character.sheetKey), change: job.change } : undefined;
+  const cast = await castOf(character.bookId);
+  const revision = job.change && character.sheetKey ? { image: await getFile(character.sheetKey), change: cast.hide(job.change, { typed: true }) } : undefined;
   // The user id is random and says nothing about the person.
-  return illustrator().drawSheet(await getFile(character.photoKey), describe(character), { safetyId: job.userId, revision });
+  return illustrator().drawSheet(await getFile(character.photoKey), cast.find(character.id)!.who, { safetyId: job.userId, revision });
 }
 
 async function drawPage(job: DrawingJob): Promise<Drawing | null> {
   const page = await db.query.pages.findFirst({ where: and(eq(pages.id, job.targetId), eq(pages.drawJobId, job.jobId)) });
   if (!page) return null;
-  const everyone = await db.query.characters.findMany({ where: eq(characters.bookId, page.bookId) });
+  const everyone = await castOf(page.bookId);
   const cast = await Promise.all(page.characterIds.map(async (id) => {
-    const character = everyone.find((c) => c.id === id);
+    const character = everyone.find(id);
     if (!character?.sheetKey) throw new Error(`Character ${id} has no sheet`);
-    return { who: describe(character), sheet: await getFile(character.sheetKey) };
+    return { who: character.who, sheet: await getFile(character.sheetKey) };
   }));
   const current = job.change && page.selectedIllustrationId
     ? await db.query.illustrations.findFirst({ where: eq(illustrations.id, page.selectedIllustrationId) })
     : undefined;
-  const revision = current && job.change ? { image: await getFile(current.imageKey), change: job.change } : undefined;
-  return illustrator().drawScene(page.brief, cast, { safetyId: job.userId, revision });
+  const revision = current && job.change ? { image: await getFile(current.imageKey), change: everyone.hide(job.change, { typed: true }) } : undefined;
+  return illustrator().drawScene(everyone.hide(page.brief), cast, { safetyId: job.userId, revision });
 }
 
 /** Puts a finished drawing in place, or throws it away if nobody wants it any more. */

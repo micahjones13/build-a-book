@@ -9,6 +9,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { nameless } from "@/lib/ai/nameless";
 import { OpenAIIllustrator } from "@/lib/ai/openai-illustrator";
 import type { CharacterType, Drawing } from "@/lib/ai/types";
 import { cleanPhoto } from "@/lib/books/photo";
@@ -51,16 +52,17 @@ async function step(label: string, file: string, work: () => Promise<Drawing>) {
   return drawing;
 }
 
-const sheets = await Promise.all(cast.map(async ({ photo, who }, i) => {
+const { subjects, hide } = nameless(cast.map((c) => c.who));
+const sheets = await Promise.all(cast.map(async ({ photo }, i) => {
   await writeFile(path.join(out, `photo-${i + 1}.jpg`), photo);
   cells.push(`<figure><img src="photo-${i + 1}.jpg"><figcaption>Photo ${i + 1}</figcaption></figure>`);
-  const drawing = await step(`Sheet ${i + 1}`, `sheet-${i + 1}.png`, () => illustrator.drawSheet(photo, who));
-  return { who, sheet: drawing.png };
+  const drawing = await step(`Sheet ${i + 1}`, `sheet-${i + 1}.png`, () => illustrator.drawSheet(photo, subjects[i]));
+  return { who: subjects[i], sheet: drawing.png };
 }));
 
 const [first] = await Promise.all([
-  ...SCENES.map((scene, i) => step(`Scene ${i + 1}`, `scene-${i + 1}.png`, () => illustrator.drawScene(scene, sheets))),
-  step("Scene 1 at print size", "print-native.png", () => illustrator.drawScene(SCENES[0], sheets, { size: PRINT_PIXELS })),
+  ...SCENES.map((scene, i) => step(`Scene ${i + 1}`, `scene-${i + 1}.png`, () => illustrator.drawScene(hide(scene), sheets))),
+  step("Scene 1 at print size", "print-native.png", () => illustrator.drawScene(hide(SCENES[0]), sheets, { size: PRINT_PIXELS })),
 ]);
 await sharp(first.png).resize(PRINT_PIXELS, PRINT_PIXELS, { kernel: "lanczos3" }).toFile(path.join(out, "print-upscaled.png"));
 cells.push(`<figure><img src="print-upscaled.png"><figcaption>Scene 1, enlarged to print size (free)</figcaption></figure>`);

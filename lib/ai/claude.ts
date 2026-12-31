@@ -41,6 +41,7 @@ The story
 
 The picture descriptions
 - Are for an illustrator who sees only that one description plus a portrait of each character. Name the characters, and give the setting, action, expressions and mood in one to three sentences.
+- Refer to each character by the exact name given, never a nickname, and leave out the names of any other real people and of home towns, streets and schools.
 - Name the time of day in every description, and change it only when the story does. A story set in one night is dark on every page.
 - Describe anything that appears on more than one page, such as a boat or a balloon, in the same words each time. The illustrator does not see the other pages.
 - Do not describe what the characters look like, since the portraits show that, and do not change their clothes.

@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
+import OpenAI from "openai";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/db";
-import { books, characters, usageEvents, user } from "@/db/schema";
+import { books, characters, pages, usageEvents, user } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
+import * as ai from "@/lib/ai";
 import { FakeIllustrator } from "@/lib/ai/fake";
+import { OpenAIIllustrator } from "@/lib/ai/openai-illustrator";
 import * as commands from "@/lib/books/commands";
 import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
 import { webVersion } from "@/lib/books/files";
@@ -16,6 +19,10 @@ import { deleteOldPhotos } from "@/lib/books/retention";
 import { getFile } from "@/lib/storage";
 
 vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceProblem: vi.fn() }));
+vi.mock("@/lib/ai", async (original) => {
+  const real = await original<typeof ai>();
+  return { ...real, illustrator: vi.fn(real.illustrator) };
+});
 
 const owner = `test-${randomUUID()}`;
 let photo: Buffer;
@@ -220,4 +227,34 @@ test("photos are deleted after 30 days, drawings are not", async () => {
   await expect(getFile(photoKey!)).rejects.toThrow();
   await getFile(sheetKey!);
   expect((await load()).cast[0].photoKey).toBeNull();
+});
+
+test("no character's name reaches the picture service", async () => {
+  const sent: string[] = [];
+  const png = (await sharp({ create: { width: 16, height: 16, channels: 3, background: "red" } }).png().toBuffer()).toString("base64");
+  const client = new OpenAI({ apiKey: "test", maxRetries: 0, fetch: async (_, init) => {
+    sent.push(JSON.parse(String(init?.body)).prompt);
+    return Response.json({ created: 0, data: [{ b64_json: png }] });
+  } });
+  vi.mocked(ai.illustrator).mockImplementation(() => new OpenAIIllustrator(client));
+
+  // Nora is in the book but not in this picture's references.
+  await db.insert(characters).values({ bookId, name: "Nora", type: "child", pronouns: "she/her", sheetKey: "unused" });
+  await db.update(characters).set({ note: "bun belongs to nora" }).where(and(eq(characters.bookId, bookId), eq(characters.name, "Bun")));
+  await pictures.drawCharacters(owner, bookId);
+  const [sheet] = queued();
+  await work(sheet);
+  await db.update(characters).set({ drawState: "drawing", drawJobId: sheet.jobId }).where(eq(characters.id, sheet.targetId));
+  await draw({ ...sheet, change: "make bun look like nora's drawing" });
+
+  const page = (await load()).pages[0];
+  const jobId = randomUUID();
+  await db.update(pages).set({ brief: "Bun naps on Nora's bed at night.", characterIds: [sheet.targetId], drawState: "drawing", drawJobId: jobId }).where(eq(pages.id, page.id));
+  await draw({ ...sheet, kind: "page", targetId: page.id, jobId });
+
+  expect(sent).toHaveLength(3);
+  expect(sent.join("\n")).not.toMatch(/\b(nora|bun)\b/i);
+  expect(sent[1]).toContain("the toy look like the child's drawing");
+  expect(sent[2]).toContain("Scene: the toy naps on the child's bed at night.");
+  expect(sent[2]).toContain("Reference image 1 is the toy");
 });

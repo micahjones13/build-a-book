@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
 import sharp from "sharp";
+import { nameless } from "@/lib/ai/nameless";
 import { IMAGE_MODEL, OpenAIIllustrator } from "@/lib/ai/openai-illustrator";
 import { ART_STYLE } from "@/lib/ai/prompts";
 import type { CastMember } from "@/lib/ai/types";
@@ -36,16 +37,17 @@ async function once(name: string, draw: () => Promise<{ png: Buffer; costMicros:
 /** Stand-ins for the photos a parent would upload. */
 async function standIn(who: CastMember) {
   const prompt = who.type === "child"
-    ? `Full-body portrait of an invented storybook child named ${who.name}, fully clothed, plain background: ${who.note}. Style: ${ART_STYLE}`
+    ? `Full-body portrait of an invented storybook child, fully clothed, plain background: ${who.note}. Style: ${ART_STYLE}`
     : `A casual phone photo of a well-loved handmade toy sitting on a wooden floor in daylight: ${who.note}. No people.`;
   const result = await openai.images.generate({ model: IMAGE_MODEL, prompt, size: "1024x1024", quality: "medium", output_format: "png" });
   return { png: Buffer.from(result.data![0].b64_json!, "base64"), costMicros: (result.usage?.output_tokens ?? 0) * 30 + (result.usage?.input_tokens ?? 0) * 5 };
 }
 
-const cast = await Promise.all(SAMPLE.cast.map(async (who) => {
+const { subjects, hide } = nameless([...SAMPLE.cast]);
+const cast = await Promise.all(SAMPLE.cast.map(async (who, i) => {
   const photo = await once(`photo-${who.name}`, () => standIn(who));
   const jpeg = await sharp(photo).jpeg().toBuffer();
-  return { who, sheet: await once(`sheet-${who.name}`, () => illustrator.drawSheet(jpeg, who)) };
+  return { who: subjects[i], sheet: await once(`sheet-${who.name}`, () => illustrator.drawSheet(jpeg, subjects[i])) };
 }));
 
 const scenes = [SAMPLE.cover, ...SAMPLE.pages].map((scene, number) => ({ ...scene, number }));
@@ -53,7 +55,7 @@ let failed = 0;
 async function worker() {
   for (let scene = scenes.shift(); scene; scene = scenes.shift()) {
     const { number, brief, cast: who } = scene;
-    await once(`page-${number}`, () => illustrator.drawScene(brief, who.map((i) => cast[i])))
+    await once(`page-${number}`, () => illustrator.drawScene(hide(brief), who.map((i) => cast[i])))
       .catch((error) => { failed++; console.error(`page-${number} failed: ${error.message}`); });
   }
 }

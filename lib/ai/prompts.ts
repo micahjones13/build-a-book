@@ -1,4 +1,4 @@
-import type { CastMember } from "./types";
+import type { Subject } from "./types";
 
 export const ART_STYLE =
   "Hand-painted children's picture book illustration: warm gouache and colored pencil, soft rounded shapes, " +
@@ -6,9 +6,9 @@ export const ART_STYLE =
 
 const NO_TEXT = "Do not draw any words, letters, numbers, logos or signatures.";
 
-const describe = ({ name, type, note }: CastMember) => `${name} (${type}${note ? `; ${note}` : ""})`;
+const describe = ({ label, type, note }: Subject) => `${label}${type === "other" ? " (a person or thing)" : ""}${note ? ` (${note})` : ""}`;
 
-export function sheetPrompt(who: CastMember, change?: string) {
+export function sheetPrompt(who: Subject, change?: string) {
   return [
     `Redraw the main subject of this photo as a storybook character: ${describe(who)}.`,
     `Style: ${ART_STYLE}`,
@@ -21,7 +21,7 @@ export function sheetPrompt(who: CastMember, change?: string) {
   ].filter(Boolean).join("\n");
 }
 
-export function scenePrompt(brief: string, cast: CastMember[], change?: string) {
+export function scenePrompt(brief: string, cast: Subject[], change?: string) {
   return [
     "Illustrate one full-page scene for a children's picture book.",
     `Scene: ${brief}`,
