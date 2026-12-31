@@ -2,7 +2,9 @@
 
 Turn photos of a child and their favorite toys into an illustrated storybook that a parent can review, edit, download and (in demo mode) order in print.
 
-![Nora in a yellow raincoat holds a knitted dinosaur up to a smiling star](public/sample/page-0.webp)
+**Live at [build-a-book.store](https://build-a-book.store).** Anyone can [read the sample book](https://build-a-book.store/sample). Making one costs about $0.90 in AI fees, so it needs a code.
+
+![The home page, with the sample book's cover: Nora in a yellow raincoat holds a knitted dinosaur up to a smiling star](docs/home.webp)
 
 1. **Add the cast.** Up to four photos of children, toys or pets, each with a name.
 2. **Read the story.** Claude writes ten pages. The parent edits any of them, and nothing is drawn until they approve the words.
@@ -11,6 +13,10 @@ Turn photos of a child and their favorite toys into an illustrated storybook tha
 5. **Keep it.** Download a PDF to read, get print-ready files, or order a hardcover through Stripe and Lulu in test mode.
 
 Built with Next.js 16, React 19, TypeScript, Tailwind, Postgres with Drizzle, Better Auth, Inngest, Claude, GPT Image, Stripe and Lulu. The sample book on the home page was drawn by this code (`npm run make:sample`).
+
+| Read it page by page | Order a hardcover, in test mode |
+|---|---|
+| ![A page of the sample book: Nora and Pickle float over rooftops at night](docs/sample.webp) | ![The order page, with an address, shipping choices and a total](docs/order.webp) |
 
 ## How it fits together
 
@@ -32,7 +38,7 @@ flowchart LR
 
 ## Choices worth explaining
 
-- **Approve the words before drawing.** Pictures are most of a book's $0.80 cost, and words are quick to change.
+- **Approve the words before drawing.** Pictures are nearly all of a book's $0.90 cost, and words are quick to change.
 - **One reference drawing per character.** Drawing every scene straight from a photo makes a character drift. Drawing from one approved illustration keeps them consistent, and the parent gets to correct it once.
 - **The app sets the text, never the image model.** Words stay correct, editable and sharp in print.
 - **Drawing runs in background jobs.** Each page is its own job, so one failure doesn't lose the rest. Drawing and saving are separate steps, so a database hiccup never pays for the same picture twice.
@@ -66,6 +72,8 @@ Ordering is off until you set `ORDER_MODE` in `.env.local`; `.env.example` expla
 2. The exact print files are saved with the order, then the buyer pays on Stripe's page.
 3. Stripe's message to `/api/webhooks/stripe` starts printing. Each message is only a prompt: the app reads the payment's current state from Stripe, so repeated, late or out-of-order messages are harmless. A check every 15 minutes covers missed ones.
 4. A background job sends the order to Lulu, first looking for a job from an earlier attempt so a book is never printed twice. If it cannot be printed, the buyer is refunded.
+
+The live site runs in `rehearsal` mode: real test payments and real Lulu prices, but pretend printing, so a visitor's order reaches "Shipped" without anyone paying Lulu. `sandbox` mode has been tested end to end on the live site too. Lulu accepted the print files, and canceling the job refunded the buyer.
 
 Lulu's prices already include the sales tax it charges us, so prices are shown tax-included and Stripe Tax is not used.
 

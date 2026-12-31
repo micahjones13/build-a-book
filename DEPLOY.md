@@ -43,13 +43,14 @@ Leave out `INNGEST_DEV` and `AI_MODE`.
 ## 3. Turn on ordering
 
 1. In Stripe's sandbox, add a webhook to `https://<your site>/api/webhooks/stripe` for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
-2. Add `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `LULU_CLIENT_KEY` and `LULU_CLIENT_SECRET`, and change `ORDER_MODE` to `sandbox`.
+2. Add `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `LULU_CLIENT_KEY` and `LULU_CLIENT_SECRET`, and change `ORDER_MODE` to `sandbox` to test with Lulu, or `rehearsal` for a public demo.
 3. Redeploy. New settings only apply to new deploys.
 
 ## 4. Check it
 
 - Sign up with a different address from the one your email service knows you by, and confirm the message arrives.
-- Enter the book code and make one book. This costs about $0.80.
-- Order it with card `4242 4242 4242 4242`, then look in Lulu's sandbox for one print job whose files passed its checks.
+- Enter the book code and make one book. This costs about $0.90.
+- Order it with card `4242 4242 4242 4242`. In `sandbox` mode, look in Lulu's sandbox for one print job whose files passed its checks. It stays unpaid there; cancel it to see the buyer refunded.
+- For a public demo, switch to `rehearsal` afterwards. Sandbox orders wait for you to pay Lulu, and an account can't be deleted while its order is open.
 
 To stop all AI spending at once, set `AI_ENABLED` to `off` and redeploy.
