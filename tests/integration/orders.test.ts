@@ -36,7 +36,9 @@ beforeAll(async () => {
     await db.update(pages).set({ selectedIllustrationId: picture.id }).where(eq(pages.id, page.id));
   }
   await db.update(books).set({ status: "ready", title: "Bun Naps" }).where(eq(books.id, bookId));
-});
+  // The first order makes the print files, which takes seconds on a busy machine. Later ones reuse them.
+  await place();
+}, 60_000);
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(announceOrder).mockReset().mockResolvedValue(undefined);
