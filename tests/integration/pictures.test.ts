@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { books, characters, pages, usageEvents, user } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
 import * as ai from "@/lib/ai";
-import { FakeIllustrator } from "@/lib/ai/fake";
+import { FakeIllustrator, FakeStoryteller } from "@/lib/ai/fake";
 import { OpenAIIllustrator } from "@/lib/ai/openai-illustrator";
 import * as commands from "@/lib/books/commands";
 import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
@@ -18,7 +18,7 @@ import { loadBook, loadVersions } from "@/lib/books/queries";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { getFile } from "@/lib/storage";
 
-vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceProblem: vi.fn() }));
+vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceOrder: vi.fn(), announceProblem: vi.fn() }));
 vi.mock("@/lib/ai", async (original) => {
   const real = await original<typeof ai>();
   return { ...real, illustrator: vi.fn(real.illustrator) };
@@ -107,6 +107,50 @@ test("only the first look is drawn free, and paying draws the rest", async () =>
   expect(book.status).toBe("ready");
   await pictures.drawRest(owner, bookId);
   expect(queued()).toHaveLength(0);
+});
+
+test("a refund stops the drawing, and a second order picks up where it left off", async () => {
+  await withSheet();
+  await wholeBook();
+  const jobs = queued();
+  for (const job of jobs.slice(0, 5)) await work(job); // the first look and two more
+  const late = (await draw(jobs[5]))!;
+  await pictures.stopDrawing(bookId);
+  expect(await load()).toMatchObject({ status: "preview", wholeBook: false });
+  expect(await draw(jobs[6])).toBeNull(); // still queued: skipped, so never paid for
+  await saveDrawing(jobs[5], late); // already being drawn: thrown away
+  await expect(getFile(late.key)).rejects.toThrow();
+
+  await pictures.drawRest(owner, bookId);
+  const rest = queued();
+  expect(rest).toHaveLength(6);
+  await Promise.all(rest.map(work));
+  expect((await load()).status).toBe("ready");
+  await pictures.stopDrawing(bookId); // a finished book is left alone
+  expect((await load()).status).toBe("ready");
+});
+
+test("the words of a finished book can be fixed, and are checked with the whole story", async () => {
+  await expect(commands.editFinished(owner, bookId, 1, "Too early")).rejects.toThrow("moved on");
+  await withPictures();
+  const before = (await load()).pages[1];
+  const isSuitable = vi.spyOn(FakeStoryteller.prototype, "isSuitable");
+  await commands.editFinished(owner, bookId, 1, " Bun waved hello. ");
+  await commands.editFinished(owner, bookId, "title", "Bun Says Hello");
+  await commands.editFinished(owner, bookId, "dedication", "For Ana");
+  const book = await load();
+  expect(book).toMatchObject({ title: "Bun Says Hello", dedication: "For Ana", status: "ready" });
+  expect(book.pages[1]).toMatchObject({ text: "Bun waved hello.", selectedIllustrationId: before.selectedIllustrationId });
+  expect(isSuitable.mock.lastCall![0]).toContain("For Ana");
+  expect(isSuitable.mock.lastCall![0]).toContain("Bun waved hello.");
+
+  await expect(commands.editFinished(owner, bookId, 2, "UNSUITABLE")).rejects.toThrow("children's book");
+  await expect(commands.editFinished(owner, bookId, 2, "Bun 😀")).rejects.toThrow("😀");
+  await expect(commands.editFinished(owner, bookId, 2, " ")).rejects.toThrow("some words");
+  await expect(commands.editFinished(owner, bookId, 0, "The cover")).rejects.toThrow("couldn't find");
+  await expect(commands.editFinished(owner, bookId, "userId", "me")).rejects.toThrow();
+  await expect(commands.editFinished("someone-else", bookId, 2, "Hi")).rejects.toThrow("couldn't find");
+  expect((await load()).pages[2].text).toBe(book.pages[2].text);
 });
 
 test("the book waits for approved characters, then finishes when every page is drawn", async () => {
@@ -227,6 +271,8 @@ test("pictures still being drawn count toward the daily limit", async () => {
 test("a finished book downloads, is reused, and is remade when a picture changes", async () => {
   await expect(preparePdf(owner, bookId, "book")).rejects.toThrow("moved on"); // not finished yet
   await withPictures();
+  await expect(preparePdf(owner, bookId, "book")).rejects.toThrow("ordered and approved");
+  await db.update(books).set({ canDownload: true }).where(eq(books.id, bookId));
   const first = await preparePdf(owner, bookId, "book");
   const response = await fetch(first);
   expect(response.headers.get("content-disposition")).toMatch(/^attachment; filename="[a-z0-9-]+\.pdf"$/);

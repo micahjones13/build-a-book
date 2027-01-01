@@ -90,7 +90,7 @@ export async function deleteBook(userId: string, bookId: string) {
   await change(userId, bookId, [...bookStatus.enumValues], async (book) => {
     // Still to be finished, or the printer still has to collect the files.
     if (await db.$count(orders, and(eq(orders.bookId, book.id), inArray(orders.status, ["paid", "submitted"])))) {
-      throw new UserError("You've paid for this book. You can delete it once printing starts.");
+      throw new UserError("You've paid for this book. You can delete it after a refund, or once printing starts.");
     }
     // Files go first: if this fails the book is still listed and can be retried.
     await deleteFolder(bookFolder(book.id));
@@ -266,6 +266,23 @@ export async function approveStory(userId: string, bookId: string) {
       }
       await tx.update(books).set(move(book, "approved")).where(eq(books.id, book.id));
     });
+  });
+}
+
+/** Fixes the words in a finished book. The pictures stay as they are. */
+export async function editFinished(userId: string, bookId: string, where: unknown, text: string) {
+  const at = parse(z.union([z.enum(["title", "dedication"]), z.number().int()]), where);
+  const value = at === "dedication" ? parse(optional("the dedication", LIMITS.dedication), text)
+    : parse(at === "title" ? required("a title", LIMITS.title) : required("some words", LIMITS.pageText), text);
+  assertPrintable(value ?? "");
+  await change(userId, bookId, ["ready"], async (book) => {
+    const page = typeof at === "number" ? findPage(book, at) : undefined;
+    if (value === (page ? page.text : book[at as "title" | "dedication"])) return;
+    // Read with the whole book, since words can be fine alone and wrong beside the rest.
+    const words = [at === "title" ? value : book.title, at === "dedication" ? value : book.dedication, ...book.pages.map((p) => (p.id === page?.id ? value : p.text))];
+    if (!(await (await assistant(userId, book.id)).isSuitable(words.filter(Boolean).join("\n")))) throw new UserError(UNSUITABLE_REQUEST);
+    if (page) await db.update(pages).set({ text: value! }).where(eq(pages.id, page.id));
+    else await db.update(books).set({ [at]: value }).where(eq(books.id, book.id));
   });
 }
 

@@ -12,6 +12,8 @@ import { orderFolder } from "@/lib/books/files";
 import * as shop from "@/lib/orders/orders";
 import { payments, type Checkout } from "@/lib/orders/payments";
 import { printer, toStatus } from "@/lib/orders/printer";
+import { sendEmail } from "@/lib/email";
+import { saveDrawing } from "@/lib/books/drawing";
 import { fileExists, putFile } from "@/lib/storage";
 
 vi.mock("@/inngest/client", () => ({ enqueueDrawings: vi.fn(), announceOrder: vi.fn(), announceProblem: vi.fn() }));
@@ -251,6 +253,65 @@ test("only the buyer can approve, once, and not while a picture is being drawn",
   expect(await shop.findOrderToApprove(buyer.id, bookId)).toBeUndefined();
   await shop.approveOrder(buyer.id, order.id);
   expect((await read()).approvedAt).toEqual(approvedAt);
+});
+
+test("a buyer can have their money back until they approve, once per account", async () => {
+  const refund = vi.spyOn(payments(), "refund");
+  const unpaid = await place();
+  await expect(shop.refundBuyer(buyer.id, unpaid.id)).rejects.toThrow("can't be refunded here");
+  await db.delete(orders).where(eq(orders.id, unpaid.id));
+
+  const order = await paid();
+  await expect(shop.refundBuyer("someone-else", order.id)).rejects.toThrow("couldn't find");
+  expect(refund).not.toHaveBeenCalled();
+  await shop.refundBuyer(buyer.id, order.id);
+  expect(refund).toHaveBeenCalledTimes(1);
+  expect((await read()).status).toBe("refunded");
+  await expect(shop.refundBuyer(buyer.id, order.id)).rejects.toThrow("can't be refunded here");
+  await expect(shop.approveOrder(buyer.id, order.id)).rejects.toThrow("can't be sent to print");
+  await shop.emailBuyer(order.id, "refunded");
+  expect(vi.mocked(sendEmail).mock.lastCall![1]).toBe("Your refund is on its way");
+
+  const second = await paid();
+  await expect(shop.refundBuyer(buyer.id, second.id)).rejects.toThrow("hello@build-a-book.store");
+  expect(refund).toHaveBeenCalledTimes(1);
+  expect((await read()).status).toBe("paid");
+});
+
+test("an approved book can't be refunded, and a click on both does only one", async () => {
+  const refund = vi.spyOn(payments(), "refund");
+  const order = await approved();
+  await expect(shop.refundBuyer(buyer.id, order.id)).rejects.toThrow("can't be refunded here");
+  expect(refund).not.toHaveBeenCalled();
+  expect((await db.query.books.findFirst({ where: eq(books.id, bookId) }))!.canDownload).toBe(true);
+
+  await db.delete(orders).where(eq(orders.id, order.id));
+  const both = await paid();
+  const results = await Promise.allSettled([shop.approveOrder(buyer.id, both.id), shop.refundBuyer(buyer.id, both.id)]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  const after = await read();
+  expect(after.approvedAt !== null).toBe(after.status === "paid");
+});
+
+test("the buyer hears when the last picture is done, even if the first try to say so failed", async () => {
+  const last = (await db.query.pages.findFirst({ where: and(eq(pages.bookId, bookId), eq(pages.number, 10)) }))!;
+  const order = await paid();
+  const jobId = randomUUID();
+  await db.update(pages).set({ selectedIllustrationId: null, drawState: "drawing", drawJobId: jobId }).where(eq(pages.id, last.id));
+  await db.update(books).set({ status: "illustrating", wholeBook: true }).where(eq(books.id, bookId));
+  const [{ imageKey }] = await db.select().from(illustrations).where(eq(illustrations.id, last.selectedIllustrationId!));
+  const save = () => saveDrawing({ kind: "page", targetId: last.id, jobId, userId: buyer.id, bookId }, { key: imageKey, model: "fake", costMicros: 0 });
+  vi.mocked(announceOrder).mockClear().mockRejectedValueOnce(new Error("queue down"));
+  await expect(save()).rejects.toThrow("queue down");
+  await save();
+  expect(announceOrder).toHaveBeenLastCalledWith(order.id, "ready");
+
+  vi.mocked(sendEmail).mockClear();
+  await shop.emailBuyer(order.id, "ready");
+  expect(sendEmail).toHaveBeenCalledTimes(1);
+  await shop.approveOrder(buyer.id, order.id);
+  await shop.emailBuyer(order.id, "ready"); // too late to be useful
+  expect(sendEmail).toHaveBeenCalledTimes(1);
 });
 
 test("reads Lulu's statuses", () => {

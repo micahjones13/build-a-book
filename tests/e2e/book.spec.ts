@@ -131,13 +131,15 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await shot("7-paid");
   await page.getByRole("link", { name: "Check my book" }).click();
   await expect(page.getByRole("heading", { name: "Your book is ready" })).toBeVisible();
-  const downloading = page.waitForEvent("download", { timeout: 20_000 });
-  await page.getByRole("button", { name: "Download my book (PDF)" }).click();
-  expect((await downloading).suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
-  await page.getByText("Files for a print shop").click();
-  const cover = page.waitForEvent("download", { timeout: 20_000 });
-  await page.getByRole("button", { name: "Cover", exact: true }).click();
-  expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
+  await emailedLink(request, "ready to check");
+  // The book is still open at page 3, where it was left.
+  await expect(page.getByRole("button", { name: /Download/ })).toHaveCount(0); // not until it's approved
+  await expect(page.getByRole("button", { name: "Get a full refund" })).toBeVisible();
+  await book.getByRole("button", { name: "Next page" }).click();
+  await book.getByLabel("Change the words on page 4").fill("Bun woke up early.");
+  await book.getByRole("button", { name: "Save the words" }).click();
+  await expect(book.getByRole("button", { name: "Save the words" })).toHaveCount(0);
+  await expect(book.getByRole("paragraph").filter({ hasText: "Bun woke up early." })).toBeVisible();
   await shot("8-approve");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Print my book" }).click();
@@ -147,6 +149,17 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await expect(page.getByRole("heading", { name: "Shipped" })).toBeVisible();
   await shot("9-shipped");
   await emailedLink(request, "Your book has shipped");
+
+  // Approving opened the download.
+  await page.getByRole("link", { name: "My books" }).click();
+  await page.getByRole("link", { name: "Bun's Big Day" }).click();
+  const downloading = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Download my book (PDF)" }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
+  await page.getByText("Files for a print shop").click();
+  const cover = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Cover", exact: true }).click();
+  expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
 
   // Private pictures are private: a visitor without the session gets nothing.
   const visitor = await browser.newContext();

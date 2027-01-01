@@ -100,6 +100,8 @@ export const books = pgTable("books", {
   photoConsentAt: timestamp({ withTimezone: true }),
   // Draw every page, not just the free first look. Set once the book is paid for.
   wholeBook: boolean().notNull().default(false),
+  // The PDF opens once a buyer approves the book, after which there is no refund.
+  canDownload: boolean().notNull().default(false),
   // Repeat drawings asked for so far, counted against the limit.
   redraws: integer().notNull().default(0),
   // Set while a change is in progress, so two changes cannot overlap. A lapsed
@@ -183,6 +185,8 @@ export const orders = pgTable("orders", {
   stripePaymentId: text(),
   // When the buyer checked the finished book and said to print it.
   approvedAt: timestamp({ withTimezone: true }),
+  // When the buyer chose to have their money back. Each account can do this once.
+  buyerRefundAt: timestamp({ withTimezone: true }),
   printJobId: text().unique(),
   trackingUrl: text(),
   createdAt,

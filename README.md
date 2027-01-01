@@ -71,7 +71,7 @@ Ordering is off until you set `ORDER_MODE` in `.env.local`; `.env.example` expla
 1. The buyer's address goes to Lulu for live prices. The server prices the order again before taking payment, so a browser cannot change the amount.
 2. The buyer pays on Stripe's page after a free first look: the cover and two pages.
 3. Stripe's message to `/api/webhooks/stripe` has the remaining pages drawn. Each message is only a prompt: the app reads the payment's current state from Stripe, so repeated, late or out-of-order messages are harmless. A check every 15 minutes covers missed ones.
-4. The buyer checks the finished book and approves it. The exact print files are saved with the order at that moment, so later redraws can't change them.
+4. The buyer checks the finished book and approves it. Until then they can redraw pages, fix the words or take a full refund, which each account can do once without asking. The exact print files are saved with the order when they approve, so later changes can't affect them, and the PDF download opens.
 5. A background job sends the order to Lulu, first looking for a job from an earlier attempt so a book is never printed twice. If it cannot be printed, the buyer is refunded.
 
 With ordering off there is nothing to buy, so the whole book is drawn at once.

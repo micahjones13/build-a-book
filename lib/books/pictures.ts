@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { books, characters, illustrations, orders, pages } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
@@ -100,8 +100,22 @@ export async function drawBook(userId: string, bookId: string) {
 export async function drawRest(userId: string, bookId: string) {
   await change(userId, bookId, ["preview", "illustrating", "ready"], async (book) => {
     if (book.status === "ready") return;
-    await db.update(books).set({ status: "illustrating", wholeBook: true }).where(eq(books.id, book.id));
+    // Everything may have been drawn already, before a refund and a second order.
+    const status = book.pages.every((p) => p.selectedIllustrationId) ? "ready" : "illustrating";
+    await db.update(books).set({ status, wholeBook: true }).where(eq(books.id, book.id));
     await start(userId, book, "page", undrawn({ ...book, wholeBook: true }), true);
+  });
+}
+
+/** After a refund: stops drawing and goes back to the free first look. A finished book stays as it is. */
+export async function stopDrawing(bookId: string) {
+  await db.transaction(async (tx) => {
+    const [book] = await tx.select({ status: books.status, wholeBook: books.wholeBook }).from(books).where(eq(books.id, bookId)).for("update");
+    if (book?.status !== "illustrating" || !book.wholeBook) return;
+    // Without a job id, pictures still in the queue are skipped and never paid for.
+    await tx.update(pages).set({ drawState: "idle", drawJobId: null, drawStartedAt: null, drawError: null })
+      .where(and(eq(pages.bookId, bookId), gte(pages.number, FREE_PICTURES)));
+    await tx.update(books).set({ status: "preview", wholeBook: false }).where(eq(books.id, bookId));
   });
 }
 

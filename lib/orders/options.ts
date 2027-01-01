@@ -8,6 +8,9 @@ export const SHIPPING_LABELS: Record<string, string> = {
   EXPRESS: "Overnight",
 };
 
+/** For anything the site can't sort out by itself. */
+export const HELP_EMAIL = "hello@build-a-book.store";
+
 export const STATES = ("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT " +
   "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY").split(" ");
 

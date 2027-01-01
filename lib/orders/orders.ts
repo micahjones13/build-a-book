@@ -4,12 +4,12 @@ import { APIError } from "better-auth/api";
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, orders, user } from "@/db/schema";
+import { books, bookStatus, orders, user } from "@/db/schema";
 import { announceOrder } from "@/inngest/client";
 import { change } from "@/lib/books/commands";
 import { isDrawing } from "@/lib/books/draw-state";
 import { orderFolder } from "@/lib/books/files";
-import { drawRest } from "@/lib/books/pictures";
+import { drawRest, stopDrawing } from "@/lib/books/pictures";
 import { makePdf } from "@/lib/books/print";
 import type { BookStatus } from "@/lib/books/status";
 import { sendEmail } from "@/lib/email";
@@ -18,7 +18,7 @@ import { UserError } from "@/lib/errors";
 import { assertAIEnabled } from "@/lib/limits";
 import { report } from "@/lib/report";
 import { copyFile, deleteFolder, signedUrl } from "@/lib/storage";
-import { ADDRESS_LIMITS, SHIPPING_LABELS, STATES, type Quote } from "./options";
+import { ADDRESS_LIMITS, HELP_EMAIL, SHIPPING_LABELS, STATES, type Quote } from "./options";
 import { payments } from "./payments";
 import { printer } from "./printer";
 
@@ -129,6 +129,9 @@ export async function finishBook(orderId: string) {
   if (order?.status !== "paid" || order.approvedAt) return;
   if (!order.bookId || !order.userId) throw new Error("The book was deleted before it could be finished");
   await drawRest(order.userId, order.bookId);
+  // Nothing was left to draw, so no picture will bring the news.
+  const book = await db.query.books.findFirst({ where: eq(books.id, order.bookId), columns: { status: true } });
+  if (book?.status === "ready") await announceOrder(order.id, "ready");
 }
 
 /** The buyer has checked the finished book. Keeps the exact files they approved and has them printed. */
@@ -142,9 +145,37 @@ export async function approveOrder(userId: string, orderId: string) {
     if (now.approvedAt) return;
     if (book.pages.some(isDrawing)) throw new UserError("A picture is still being drawn. Please wait for it, then check it.");
     for (const file of ["interior", "cover"] as const) await copyFile(await makePdf(book, file), `${orderFolder(book.id, order.id)}${file}.pdf`);
-    await db.update(orders).set({ approvedAt: new Date() }).where(and(eq(orders.id, order.id), eq(orders.status, "paid")));
+    await db.transaction(async (tx) => {
+      await tx.update(orders).set({ approvedAt: new Date() }).where(and(eq(orders.id, order.id), eq(orders.status, "paid")));
+      await tx.update(books).set({ canDownload: true }).where(eq(books.id, book.id));
+    });
   });
   await announceOrder(order.id, "approved"); // if this fails, checkOpenOrders sends it again
+}
+
+/** Gives a buyer their money back, any time before they approve the book. Once per account; after that they write to us. */
+export async function refundBuyer(userId: string, orderId: string) {
+  const order = await findOrder(userId, orderId);
+  if (!order?.bookId) throw new UserError("We couldn't find that order.");
+  const { bookId } = order;
+  // The same lock as approving, so a book can't be both printed and refunded.
+  await change(userId, bookId, [...bookStatus.enumValues], async () => {
+    const now = await findById(order.id);
+    if (now?.status !== "paid" || now.approvedAt) throw new UserError("This order can't be refunded here any more. Refresh the page to see where it is.");
+    if (await hasUsedRefund(userId)) throw new UserError(`You've already used your one-click refund. Email ${HELP_EMAIL} and we'll help.`);
+    await payments().refund(now.id, now.stripePaymentId!);
+    await setStatus(now.id, ["paid"], "refunded", { buyerRefundAt: new Date() });
+    await stopUnpaidDrawing(bookId);
+  });
+  await announceOrder(order.id, "refunded");
+}
+
+export const hasUsedRefund = async (userId: string) =>
+  (await db.$count(orders, and(eq(orders.userId, userId), isNotNull(orders.buyerRefundAt)))) > 0;
+
+/** Someone may have paid for a second copy, which still needs its pages. */
+async function stopUnpaidDrawing(bookId: string) {
+  if ((await db.$count(orders, and(eq(orders.bookId, bookId), eq(orders.status, "paid")))) === 0) await stopDrawing(bookId);
 }
 
 /** A book's order that is paid for and waiting for the buyer to approve it. */
@@ -177,6 +208,7 @@ export async function refundOrder(orderId: string) {
   await payments().refund(order.id, order.stripePaymentId!);
   if (await setStatus(order.id, OPEN, "refunded")) {
     await deleteOrderFiles(order);
+    if (order.bookId) await stopUnpaidDrawing(order.bookId);
     await announceOrder(order.id, "refunded");
     await report("An order was refunded because the book couldn't be made", undefined, order.id);
   }
@@ -213,8 +245,10 @@ export async function checkOpenOrders() {
   for (const check of checks) if (check.status === "rejected") await report("An order couldn't be checked", check.reason);
 }
 
+const BUYER_REFUND = ["Your refund is on its way", "We've refunded your order in full. It can take 5 to 10 days to show up. Your first look is still in My books."] as const;
 const EMAILS = {
   paid: ["Thank you for your order", "We have your payment and are finishing your book, which takes a few minutes. Nothing is printed until you've checked every page and approved it."],
+  ready: ["Your book is ready to check", "Every page is drawn. Please look through your book, fix anything you'd like to change, and approve it for printing. If it isn't what you hoped for, you can get a full refund instead."],
   approved: ["Your book is on its way to the printer", "Thank you for checking your book. We're sending it to be printed."],
   shipped: ["Your book has shipped", "Good news: your book has been printed and shipped."],
   refunded: ["Your order was refunded", "We're sorry. We couldn't make your book, so we've refunded you in full."],
@@ -223,7 +257,8 @@ const EMAILS = {
 export async function emailBuyer(orderId: string, status: keyof typeof EMAILS) {
   const [row] = await db.select({ email: user.email, name: user.name, order: orders }).from(orders).innerJoin(user, eq(orders.userId, user.id)).where(eq(orders.id, orderId));
   if (!row) return;
-  const [subject, message] = EMAILS[status];
+  if (status === "ready" && (row.order.status !== "paid" || row.order.approvedAt)) return; // old news
+  const [subject, message] = status === "refunded" && row.order.buyerRefundAt ? BUYER_REFUND : EMAILS[status];
   const tracking = status === "shipped" && row.order.trackingUrl ? `\n\nTrack it here: ${row.order.trackingUrl}` : "";
   await sendEmail(row.email, subject, `Hi ${row.name},\n\n${message}${tracking}\n\nSee your order: ${env.APP_URL}/orders/${orderId}\n\nThis is a demo shop, so nothing was really charged or shipped.`);
 }
@@ -250,7 +285,7 @@ export const hasOpenOrders = async (userId: string) =>
 /** Before an account goes. Orders hold a home address, so finished ones go too. */
 export async function removeOrders(userId: string) {
   if (await hasOpenOrders(userId)) {
-    throw new APIError("BAD_REQUEST", { message: "You have an order in progress. You can delete your account once it ships." });
+    throw new APIError("BAD_REQUEST", { message: "You have an order in progress. You can delete your account once it ships, or after a refund." });
   }
   await db.delete(orders).where(eq(orders.userId, userId));
 }

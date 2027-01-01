@@ -51,6 +51,7 @@ export function OrderForm({ bookId }: { bookId: string }) {
         <section className="mt-10">
           <fieldset>
             <legend className="font-display text-2xl font-semibold">How fast?</legend>
+            <p className="mt-1">These dates are for a book you approve today. Printing starts when you approve it.</p>
             <div className="mt-3 grid gap-3">
               {quotes.map((q) => (
                 <label key={q.option} className="flex cursor-pointer items-center justify-between gap-4 rounded-2xl border-3 border-ink bg-paper px-5 py-3 has-checked:bg-yellow has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-blue">

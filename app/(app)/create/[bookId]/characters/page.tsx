@@ -66,7 +66,7 @@ async function Characters({ params }: Pick<PageProps<"/create/[bookId]/character
       <div className="mt-8 space-y-4">
         {waiting.length > 0 && <ActionButton primary busyText="Getting the paints out…" action={drawCharacters.bind(null, book.id)}>{waiting.some((c) => c.drawError) ? "Try drawing again" : "Draw my characters"}</ActionButton>}
         {allApproved && <ActionButton primary busyText="Getting the paints out…" action={drawBook.bind(null, book.id)}>{orderingEnabled ? "Draw the cover and first two pages" : "Draw the whole book"}</ActionButton>}
-        {allApproved && <p className="text-muted">{orderingEnabled && "This first look is free. "}The words can&rsquo;t be changed after this.</p>}
+        {allApproved && <p className="text-muted">{orderingEnabled && "This first look is free. "}We draw from your words, so make sure you like them. You can still fix small things once the whole book is drawn.</p>}
         <ActionButton busyText="Opening…" action={reopenStory.bind(null, book.id)}>Go back and edit the words</ActionButton>
       </div>
     </>

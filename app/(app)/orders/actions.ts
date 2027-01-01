@@ -40,6 +40,13 @@ export async function approveOrder(orderId: string): Promise<Result> {
   redirect(`/orders/${orderId}`);
 }
 
+export async function refundOrder(orderId: string): Promise<Result> {
+  const user = await requireUser();
+  const { error } = await run(() => orders.refundBuyer(user.id, orderId));
+  if (error) return { error };
+  redirect(`/orders/${orderId}`);
+}
+
 export async function refreshOrder(orderId: string): Promise<Result> {
   const user = await requireUser();
   const { error } = await run(() => orders.refreshOrder(user.id, orderId));
