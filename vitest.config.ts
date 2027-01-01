@@ -9,5 +9,5 @@ export default defineConfig({
     },
   },
   // Tests must never spend money, whatever .env.local says.
-  test: { include: ["tests/**/*.test.ts"], env: { AI_MODE: "fake", MAX_BOOKS_PER_USER: "2", USER_DAILY_USD: "3", SITE_DAILY_USD: "1000", AI_ENABLED: "on", ORDER_MODE: "fake", ORDER_MARKUP_CENTS: "1000", STRIPE_WEBHOOK_SECRET: "whsec_test", BOOK_CODE: "" } },
+  test: { include: ["tests/**/*.test.ts"], env: { AI_MODE: "fake", MAX_UNPAID_BOOKS: "3", FREE_LOOKS_PER_MONTH: "5", USER_DAILY_USD: "3", SITE_DAILY_USD: "1000", AI_ENABLED: "on", ORDER_MODE: "fake", ORDER_MARKUP_CENTS: "1000", STRIPE_WEBHOOK_SECRET: "whsec_test", BOOK_CODE: "" } },
 });

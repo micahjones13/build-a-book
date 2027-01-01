@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/db";
-import { books, usageEvents, user } from "@/db/schema";
+import { books, orders, usageEvents, user } from "@/db/schema";
 import { FakeStoryteller } from "@/lib/ai/fake";
 import * as commands from "@/lib/books/commands";
 import { loadBook } from "@/lib/books/queries";
@@ -57,6 +57,17 @@ test("goes from photo to approved story", async () => {
   await expect(commands.editPage(owner, bookId, 5, "Too late")).rejects.toThrow("moved on");
 });
 
+test("AI rewrites are limited, typing is not", async () => {
+  await withStory();
+  await commands.requestChange(owner, bookId, "add a moon", 3);
+  expect((await load()).rewrites).toBe(2);
+  await db.update(books).set({ rewrites: 20 }).where(eq(books.id, bookId));
+  await expect(commands.requestChange(owner, bookId, "add a star", 3)).rejects.toThrow("type changes yourself");
+  await expect(commands.startOver(owner, bookId)).rejects.toThrow("20 times"); // or there'd be no story left
+  await commands.editPage(owner, bookId, 3, "Bun saw a star.");
+  expect((await load()).pages[3].text).toBe("Bun saw a star.");
+});
+
 test("photos need consent, and only the owner can change a book", async () => {
   await expect(commands.addCharacter(owner, bookId, bunny, photo, false)).rejects.toThrow("permission");
   await expect(commands.addCharacter(stranger, bookId, bunny, photo, true)).rejects.toThrow("couldn't find");
@@ -101,7 +112,13 @@ test("unsuitable text is stopped on the way in and at approval", async () => {
 
 test("limits stop extra books and extra spending", async () => {
   await commands.createBook(owner);
-  await expect(commands.createBook(owner)).rejects.toThrow("2 books");
+  await commands.createBook(owner);
+  await expect(commands.createBook(owner)).rejects.toThrow("3 books");
+  // A bought book doesn't count.
+  const order = { userId: owner, bookId, title: "", address: {} as never, shippingOption: "MAIL", bookCents: 1, shippingCents: 1, totalCents: 2 };
+  await db.insert(orders).values({ ...order, status: "shipped" });
+  await expect(commands.createBook(owner)).resolves.toBeDefined();
+  await db.delete(orders).where(eq(orders.userId, owner));
   await commands.addCharacter(owner, bookId, bunny, photo, true);
   await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 3_000_000 });
   await expect(commands.writeStory(owner, bookId, setup)).rejects.toThrow("today's limit");

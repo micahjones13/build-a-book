@@ -12,10 +12,10 @@ import { RefreshWhile } from "@/components/refresh-while";
 import { Steps } from "@/components/ui";
 import { isDrawing } from "@/lib/books/draw-state";
 import { fileUrl, webVersion } from "@/lib/books/files";
-import { FREE_PICTURES } from "@/lib/books/options";
+import { BOUGHT_REDRAWS, FREE_PICTURES } from "@/lib/books/options";
 import { canDownload } from "@/lib/books/print";
+import { redrawsLeft } from "@/lib/books/redraws";
 import { loadVersions, resumePath } from "@/lib/books/queries";
-import { env } from "@/lib/env";
 import { findOrderToApprove, hasUsedRefund, orderingEnabled } from "@/lib/orders/orders";
 import { loadOwnBook } from "../load";
 
@@ -68,11 +68,11 @@ async function Pictures({ params }: Pick<PageProps<"/create/[bookId]/pictures">,
             )}
           </div>
       )}
-      <FlipBook bookId={book.id} title={book.title ?? ""} dedication={book.dedication} pages={pages} redrawsLeft={env.MAX_REDRAWS_PER_BOOK - book.redraws} canEdit={book.status === "ready"} />
+      <FlipBook bookId={book.id} title={book.title ?? ""} dedication={book.dedication} pages={pages} redraws={{ bookId: book.id, left: redrawsLeft(book), forSale: orderingEnabled }} canEdit={book.status === "ready"} />
       {book.status === "preview" && orderingEnabled && (
         <section className="mx-auto mt-12 max-w-lg text-center">
           <h2 className="text-2xl font-semibold">Want the whole book?</h2>
-          <p className="mt-2 mb-4">Order the printed hardcover and we&rsquo;ll draw the other {later} pages. Nothing is printed until you&rsquo;ve checked every page.</p>
+          <p className="mt-2 mb-4">Order the printed hardcover and we&rsquo;ll draw the other {later} pages. You&rsquo;ll get {BOUGHT_REDRAWS} more redraws to get them just right. Nothing is printed until you&rsquo;ve checked every page.</p>
           <Link href={`/create/${book.id}/order`} className="btn">Order my book</Link>
         </section>
       )}

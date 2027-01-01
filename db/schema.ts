@@ -3,6 +3,7 @@ import {
   bigint, boolean, index, integer, jsonb, pgEnum, pgTable, text, timestamp,
   unique, uniqueIndex, uuid, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { FREE_REDRAWS } from "../lib/books/options";
 
 const createdAt = timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = timestamp({ withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date());
@@ -102,8 +103,11 @@ export const books = pgTable("books", {
   wholeBook: boolean().notNull().default(false),
   // The PDF opens once a buyer approves the book, after which there is no refund.
   canDownload: boolean().notNull().default(false),
-  // Repeat drawings asked for so far, counted against the limit.
+  // Repeat drawings used so far, and how many this book may have in all.
   redraws: integer().notNull().default(0),
+  redrawsAllowed: integer().notNull().default(FREE_REDRAWS),
+  // Times AI has rewritten the words, by page or as a whole.
+  rewrites: integer().notNull().default(0),
   // Set while a change is in progress, so two changes cannot overlap. A lapsed
   // time means the earlier attempt crashed and the book is free again.
   busyUntil: timestamp({ withTimezone: true }),
@@ -193,7 +197,20 @@ export const orders = pgTable("orders", {
   updatedAt,
 }, (t) => [index().on(t.userId), index().on(t.status)]);
 
+// Extra redraws for one book. Not paid for until paidAt is set.
+export const redrawPurchases = pgTable("redraw_purchases", {
+  id: uuid().primaryKey().defaultRandom(),
+  bookId: uuid().references(() => books.id, { onDelete: "set null" }),
+  userId: text().references(() => user.id, { onDelete: "set null" }),
+  redraws: integer().notNull(),
+  cents: integer().notNull(),
+  stripeSessionId: text().unique(),
+  paidAt: timestamp({ withTimezone: true }),
+  createdAt,
+}, (t) => [index().on(t.userId, t.createdAt)]);
+
 // One row per paid AI call, in millionths of a dollar. Drives spending limits.
+// A free first look also gets a row, costing nothing, since it outlives a deleted book.
 export const usageEvents = pgTable("usage_events", {
   id: uuid().primaryKey().defaultRandom(),
   userId: text().references(() => user.id, { onDelete: "set null" }),
