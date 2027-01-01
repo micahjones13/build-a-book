@@ -9,8 +9,8 @@ Turn photos of a child and their favorite toys into an illustrated storybook tha
 1. **Add the cast.** Up to four photos of children, toys or pets, each with a name.
 2. **Read the story.** Claude writes ten pages. The parent edits any of them, and nothing is drawn until they approve the words.
 3. **Meet the characters.** Each photo becomes a storybook character to approve or redraw.
-4. **Turn the pages.** Every scene is drawn from the approved characters, so they look the same throughout. Any page can be redrawn, and older versions are kept.
-5. **Keep it.** Download a PDF to read, get print-ready files, or order a hardcover through Stripe and Lulu in test mode.
+4. **See a first look.** The cover and two pages are drawn free, from the approved characters so they look the same throughout. Any page can be redrawn, and older versions are kept.
+5. **Order it.** Paying, through Stripe in test mode, has the rest drawn. The parent checks every page and approves it before it goes to Lulu to print, and can download a PDF.
 
 Built with Next.js 16, React 19, TypeScript, Tailwind, Postgres with Drizzle, Better Auth, Inngest, Claude, GPT Image, Stripe and Lulu. The sample book on the home page was drawn by this code (`npm run make:sample`).
 
@@ -69,9 +69,12 @@ Story writing needs `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https
 Ordering is off until you set `ORDER_MODE` in `.env.local`; `.env.example` explains the choices. It only ever runs in test mode: live Stripe keys are refused and Lulu's address is its sandbox.
 
 1. The buyer's address goes to Lulu for live prices. The server prices the order again before taking payment, so a browser cannot change the amount.
-2. The exact print files are saved with the order, then the buyer pays on Stripe's page.
-3. Stripe's message to `/api/webhooks/stripe` starts printing. Each message is only a prompt: the app reads the payment's current state from Stripe, so repeated, late or out-of-order messages are harmless. A check every 15 minutes covers missed ones.
-4. A background job sends the order to Lulu, first looking for a job from an earlier attempt so a book is never printed twice. If it cannot be printed, the buyer is refunded.
+2. The buyer pays on Stripe's page after a free first look: the cover and two pages.
+3. Stripe's message to `/api/webhooks/stripe` has the remaining pages drawn. Each message is only a prompt: the app reads the payment's current state from Stripe, so repeated, late or out-of-order messages are harmless. A check every 15 minutes covers missed ones.
+4. The buyer checks the finished book and approves it. The exact print files are saved with the order at that moment, so later redraws can't change them.
+5. A background job sends the order to Lulu, first looking for a job from an earlier attempt so a book is never printed twice. If it cannot be printed, the buyer is refunded.
+
+With ordering off there is nothing to buy, so the whole book is drawn at once.
 
 The live site runs in `rehearsal` mode: real test payments and real Lulu prices, but pretend printing, so a visitor's order reaches "Shipped" without anyone paying Lulu. `sandbox` mode has been tested end to end on the live site too. Lulu accepted the print files, and canceling the job refunded the buyer.
 

@@ -69,14 +69,50 @@ async function withSheet() {
 }
 async function withPictures() {
   await withSheet();
-  await pictures.drawBook(owner, bookId);
+  await wholeBook();
   for (const job of queued()) await work(job);
 }
+/** Every page, as if the book had been paid for. */
+async function wholeBook() {
+  await pictures.drawBook(owner, bookId);
+  await pictures.drawRest(owner, bookId);
+}
+
+test("only the first look is drawn free, and paying draws the rest", async () => {
+  await withSheet();
+  await expect(pictures.drawRest(owner, bookId)).rejects.toThrow("moved on");
+  await pictures.drawBook(owner, bookId);
+  const free = queued();
+  expect(free).toHaveLength(3);
+  await Promise.all(free.map(work));
+  let book = await load();
+  expect(book.status).toBe("preview");
+  expect(book.pages.filter((p) => p.selectedIllustrationId).map((p) => p.number)).toEqual([0, 1, 2]);
+  await expect(pictures.retryPages(owner, bookId)).rejects.toThrow("moved on");
+  await expect(preparePdf(owner, bookId, "book")).rejects.toThrow("moved on");
+
+  // A first look can be redrawn without unlocking anything.
+  await pictures.redrawPage(owner, bookId, 1, "");
+  await work(queued()[0]);
+  expect((await load()).status).toBe("preview");
+
+  // Someone who has paid isn't stopped by the daily limit, and a repeat draws nothing twice.
+  await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 9_000_000 });
+  await pictures.drawRest(owner, bookId);
+  await pictures.drawRest(owner, bookId);
+  const rest = queued();
+  expect(rest).toHaveLength(8);
+  await Promise.all(rest.map(work));
+  book = await load();
+  expect(book.status).toBe("ready");
+  await pictures.drawRest(owner, bookId);
+  expect(queued()).toHaveLength(0);
+});
 
 test("the book waits for approved characters, then finishes when every page is drawn", async () => {
   await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("approve every character");
   await withSheet();
-  await pictures.drawBook(owner, bookId);
+  await wholeBook();
   const jobs = queued();
   expect(jobs).toHaveLength(11);
   await work(jobs[0]);
@@ -90,7 +126,7 @@ test("the book waits for approved characters, then finishes when every page is d
 
 test("one failed page is retried without redrawing the finished ones", async () => {
   await withSheet();
-  await pictures.drawBook(owner, bookId);
+  await wholeBook();
   const [unlucky, ...rest] = queued();
   for (const job of rest) await work(job);
   await failDrawing(unlucky, "We couldn't draw this one.");
@@ -109,7 +145,7 @@ test("one failed page is retried without redrawing the finished ones", async () 
 
 test("saving twice keeps one version and its files", async () => {
   await withSheet();
-  await pictures.drawBook(owner, bookId);
+  await wholeBook();
   const [job] = queued();
   const result = (await draw(job))!;
   await saveDrawing(job, result);
@@ -173,17 +209,17 @@ test("a queue outage leaves pages ready to retry, not stuck", async () => {
   vi.mocked(enqueueDrawings).mockRejectedValueOnce(new Error("queue down"));
   await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("queue down");
   queued(); // forget the batch that was never sent
-  expect((await load()).pages.every((p) => p.drawState === "failed")).toBe(true);
+  expect((await load()).pages.filter((p) => p.drawState === "failed")).toHaveLength(3);
   await pictures.retryPages(owner, bookId);
-  expect(queued()).toHaveLength(11);
+  expect(queued()).toHaveLength(3);
 });
 
 test("pictures still being drawn count toward the daily limit", async () => {
   await withSheet();
-  await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 2_400_000 });
-  await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("today's limit"); // 2.40 + 11 x 0.065 > 3
+  await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 2_900_000 });
+  await expect(pictures.drawBook(owner, bookId)).rejects.toThrow("today's limit"); // 2.90 + 3 x 0.065 > 3
   expect((await load()).status).toBe("approved");
-  await db.update(usageEvents).set({ costMicros: 2_200_000 }).where(and(eq(usageEvents.userId, owner), eq(usageEvents.kind, "test")));
+  await db.update(usageEvents).set({ costMicros: 2_700_000 }).where(and(eq(usageEvents.userId, owner), eq(usageEvents.kind, "test")));
   await pictures.drawBook(owner, bookId);
   await expect(commands.createBook(owner)).resolves.toBeDefined();
 });

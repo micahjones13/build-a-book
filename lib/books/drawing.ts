@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNull, notExists } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { books, characters, illustrations, pages, usageEvents } from "@/db/schema";
@@ -11,6 +11,7 @@ import { UserError } from "@/lib/errors";
 import { assertAIEnabled } from "@/lib/limits";
 import { deleteFiles, getFile, putFile } from "@/lib/storage";
 import { bookFolder, drawingFiles, webVersion } from "./files";
+import { FREE_PICTURES } from "./options";
 
 // The work behind each drawing job. Requests come from ./pictures.
 
@@ -96,7 +97,7 @@ async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResu
   return db.transaction(async (tx) => {
     // Locking the book makes the last two pages finish one after the other,
     // so exactly one of them sees that the book is complete.
-    await tx.select({ id: books.id }).from(books).where(eq(books.id, job.bookId)).for("update");
+    const [book] = await tx.select({ status: books.status, wholeBook: books.wholeBook }).from(books).where(eq(books.id, job.bookId)).for("update");
     const [page] = await tx.select().from(pages).where(eq(pages.id, job.targetId));
     if (page?.drawJobId !== job.jobId) {
       const saved = await tx.query.illustrations.findFirst({ where: eq(illustrations.id, job.jobId) });
@@ -104,11 +105,11 @@ async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResu
     }
     await tx.insert(illustrations).values({ id: job.jobId, pageId: page.id, imageKey: key, note: job.change ?? null, model, costMicros });
     await tx.update(pages).set({ selectedIllustrationId: job.jobId, ...done }).where(eq(pages.id, page.id));
-    await tx.update(books).set({ status: "ready" }).where(and(
-      eq(books.id, job.bookId),
-      eq(books.status, "illustrating"),
-      notExists(tx.select({ id: pages.id }).from(pages).where(and(eq(pages.bookId, job.bookId), isNull(pages.selectedIllustrationId)))),
-    ));
+    if (book?.status === "illustrating") {
+      const missing = await tx.select({ number: pages.number }).from(pages).where(and(eq(pages.bookId, job.bookId), isNull(pages.selectedIllustrationId)));
+      const status = missing.length === 0 ? "ready" : !book.wholeBook && missing.every((p) => p.number >= FREE_PICTURES) ? "preview" : undefined;
+      if (status) await tx.update(books).set({ status }).where(eq(books.id, job.bookId));
+    }
     return null;
   });
 }

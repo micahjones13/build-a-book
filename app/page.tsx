@@ -25,7 +25,7 @@ const steps: { title: string; text: string; show: ReactNode }[] = [
   },
   {
     title: "Turn the pages",
-    text: "The same characters appear all the way through. Redraw any picture, download the book, or order a hardcover.",
+    text: "See the cover and first two pages free. Order the hardcover and we’ll draw the rest for you to check before it’s printed.",
     show: <Image src={samplePicture(8)} alt="Nora and Pickle floating over rooftops in a balloon made from a bedsheet" width={1000} height={1000} sizes={sizes} className={picture} />,
   },
 ];
@@ -35,7 +35,7 @@ const boxes = ["bg-blue text-white", "bg-red text-white", "bg-green text-white",
 const answers = [
   ["Is it really made by AI?", "Yes. Claude writes the story and OpenAI’s image model draws the pictures. You check both, and you can change either."],
   ["What happens to our photos?", "They’re private to you, used only to draw your characters, and deleted after 30 days. The privacy page has the details."],
-  ["Will a printed book arrive?", "Not yet. Ordering works from start to finish, but as a demo, so nothing is charged or shipped. The download is real."],
+  ["Will a printed book arrive?", "Not yet. Ordering works from start to finish, but as a demo, so nothing is charged or shipped. Once the whole book is drawn, you can download it for real."],
   ["Can anyone make one?", "Anyone can read the sample. Making a book costs real money, so for now it needs a book code."],
 ];
 

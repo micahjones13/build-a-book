@@ -14,7 +14,7 @@ export default function OrdersPage() {
 
 async function Orders() {
   const orders = await listOrders((await requireUser()).id);
-  if (orders.length === 0) return <p className="mt-6 text-lg">No orders yet. Finish a book, then choose &ldquo;Order a printed book&rdquo;.</p>;
+  if (orders.length === 0) return <p className="mt-6 text-lg">No orders yet. When you like the first look at a book, you can order it from there.</p>;
   return (
     <ul className="mt-6 grid gap-4">
       {orders.map((order) => (

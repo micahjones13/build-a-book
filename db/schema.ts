@@ -69,7 +69,7 @@ export const rateLimit = pgTable("rate_limit", {
 /* ---- Books ---- */
 
 export const bookStatus = pgEnum("book_status", [
-  "draft", "story_ready", "approved", "illustrating", "ready", "failed",
+  "draft", "story_ready", "approved", "illustrating", "preview", "ready", "failed",
 ]);
 export const characterType = pgEnum("character_type", ["child", "toy", "pet", "other"]);
 // "drawing" covers waiting in the queue too.
@@ -98,6 +98,8 @@ export const books = pgTable("books", {
   status: bookStatus().notNull().default("draft"),
   // When the parent confirmed they may use the uploaded photos.
   photoConsentAt: timestamp({ withTimezone: true }),
+  // Draw every page, not just the free first look. Set once the book is paid for.
+  wholeBook: boolean().notNull().default(false),
   // Repeat drawings asked for so far, counted against the limit.
   redraws: integer().notNull().default(0),
   // Set while a change is in progress, so two changes cannot overlap. A lapsed
@@ -179,6 +181,8 @@ export const orders = pgTable("orders", {
   currency: text().notNull().default("usd"),
   stripeSessionId: text().unique(),
   stripePaymentId: text(),
+  // When the buyer checked the finished book and said to print it.
+  approvedAt: timestamp({ withTimezone: true }),
   printJobId: text().unique(),
   trackingUrl: text(),
   createdAt,

@@ -32,6 +32,14 @@ export async function placeOrder(bookId: string, address: Record<string, string>
   return { error };
 }
 
+/** Sends a finished, paid book to print. */
+export async function approveOrder(orderId: string): Promise<Result> {
+  const user = await requireUser();
+  const { error } = await run(() => orders.approveOrder(user.id, orderId));
+  if (error) return { error };
+  redirect(`/orders/${orderId}`);
+}
+
 export async function refreshOrder(orderId: string): Promise<Result> {
   const user = await requireUser();
   const { error } = await run(() => orders.refreshOrder(user.id, orderId));

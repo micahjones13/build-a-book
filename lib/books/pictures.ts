@@ -2,22 +2,23 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { books, characters, illustrations, pages } from "@/db/schema";
+import { books, characters, illustrations, orders, pages } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
 import { assertCanSpend, PICTURE_USD } from "@/lib/limits";
 import { assistant, change, move, UNSUITABLE_REQUEST } from "./commands";
 import { isDrawing } from "./draw-state";
-import { LIMITS } from "./options";
+import { FREE_PICTURES, LIMITS } from "./options";
 import type { FullBook } from "./queries";
 
 type Target = { id: string; change?: string };
 
 /** Marks the targets as being drawn and hands them to the background jobs. */
-async function start(userId: string, book: FullBook, kind: DrawingJob["kind"], targets: Target[]) {
+async function start(userId: string, book: FullBook, kind: DrawingJob["kind"], targets: Target[], paidFor = false) {
   if (targets.length === 0) return;
-  await assertCanSpend(userId, targets.length * PICTURE_USD);
+  // The daily limits guard what we give away, not what someone has bought.
+  if (!paidFor) await assertCanSpend(userId, targets.length * PICTURE_USD);
   const jobs = targets.map((t) => ({ kind, targetId: t.id, change: t.change, jobId: randomUUID(), userId, bookId: book.id }));
   const table = kind === "sheet" ? characters : pages;
   await db.transaction(async (tx) => {
@@ -79,24 +80,41 @@ export async function redrawSheet(userId: string, bookId: string, characterId: s
 
 /* ---- Book pictures ---- */
 
+const undrawn = (book: FullBook) =>
+  book.pages.filter((p) => !p.selectedIllustrationId && !isDrawing(p) && (book.wholeBook || p.number < FREE_PICTURES)).map(({ id }) => ({ id }));
+
+/** Draws the free first look, or every page when there is no shop to buy the rest from. */
 export async function drawBook(userId: string, bookId: string) {
   await change(userId, bookId, ["approved"], async (book) => {
     if (book.cast.some((c) => !c.sheetKey || !c.sheetApproved || isDrawing(c))) throw new UserError("Please approve every character first.");
     // Checked before the step changes, so a limit leaves the book where it was.
-    await assertCanSpend(userId, book.pages.length * PICTURE_USD);
-    await db.update(books).set(move(book, "illustrating")).where(eq(books.id, book.id));
-    await start(userId, book, "page", book.pages.map(({ id }) => ({ id })));
+    const wholeBook = env.ORDER_MODE === "off";
+    const targets = undrawn({ ...book, wholeBook });
+    await assertCanSpend(userId, targets.length * PICTURE_USD);
+    await db.update(books).set({ ...move(book, "illustrating"), wholeBook }).where(eq(books.id, book.id));
+    await start(userId, book, "page", targets);
+  });
+}
+
+/** Draws the pages a buyer has just paid for. Safe to repeat: finished pages are left alone. */
+export async function drawRest(userId: string, bookId: string) {
+  await change(userId, bookId, ["preview", "illustrating", "ready"], async (book) => {
+    if (book.status === "ready") return;
+    await db.update(books).set({ status: "illustrating", wholeBook: true }).where(eq(books.id, book.id));
+    await start(userId, book, "page", undrawn({ ...book, wholeBook: true }), true);
   });
 }
 
 /** Tries again on pages that have no picture and nobody working on them. */
 export async function retryPages(userId: string, bookId: string) {
-  await change(userId, bookId, ["illustrating"], (book) =>
-    start(userId, book, "page", book.pages.filter((p) => !p.selectedIllustrationId && !isDrawing(p)).map(({ id }) => ({ id }))));
+  await change(userId, bookId, ["illustrating"], async (book) => {
+    const paidFor = (await db.$count(orders, and(eq(orders.bookId, book.id), eq(orders.status, "paid")))) > 0;
+    await start(userId, book, "page", undrawn(book), paidFor);
+  });
 }
 
 export async function redrawPage(userId: string, bookId: string, number: number, note: string) {
-  await change(userId, bookId, ["illustrating", "ready"], async (book) => {
+  await change(userId, bookId, ["illustrating", "preview", "ready"], async (book) => {
     const page = findPicture(book, number);
     if (isDrawing(page)) throw new UserError("We're already drawing this one.");
     const wanted = await checkNote(userId, book, note);
@@ -107,7 +125,7 @@ export async function redrawPage(userId: string, bookId: string, number: number,
 }
 
 export async function chooseVersion(userId: string, bookId: string, number: number, illustrationId: string) {
-  await change(userId, bookId, ["illustrating", "ready"], async (book) => {
+  await change(userId, bookId, ["illustrating", "preview", "ready"], async (book) => {
     const page = findPicture(book, number);
     const [version] = await db.select({ id: illustrations.id }).from(illustrations)
       .where(and(eq(illustrations.id, illustrationId), eq(illustrations.pageId, page.id)));

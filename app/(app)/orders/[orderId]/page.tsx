@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ActionButton } from "@/components/action-button";
 import { RefreshWhile } from "@/components/refresh-while";
 import { DemoNotice } from "@/components/ui";
+import { findBook } from "@/lib/books/queries";
 import { dollars, SHIPPING_LABELS } from "@/lib/orders/options";
 import { findOrder } from "@/lib/orders/orders";
 import { requireUser } from "@/lib/session";
@@ -21,13 +22,16 @@ async function Details({ params }: Pick<PageProps<"/orders/[orderId]">, "params"
   const [{ orderId }, user] = await Promise.all([params, requireUser()]);
   const order = await findOrder(user.id, orderId);
   if (!order) notFound();
-  const { label, detail } = ORDER_STATUS[order.status];
+  const book = order.status === "paid" && !order.approvedAt && order.bookId ? await findBook(user.id, order.bookId) : undefined;
+  const { label, detail } = !book ? ORDER_STATUS[order.status] : book.status === "ready"
+    ? { label: "Ready to check", detail: "Your book is finished. Check every page, then approve it for printing." }
+    : { label: "Finishing your book", detail: "Thank you! We’re drawing the rest of the pages, which takes a few minutes. You’ll check them before anything is printed." };
   const step = (STEPS as readonly string[]).indexOf(order.status);
   const { name, street1, street2, city, stateCode, postcode } = order.address;
 
   return (
     <div className="max-w-2xl">
-      <RefreshWhile active={order.status === "awaiting_payment" || order.status === "paid"} />
+      <RefreshWhile active={order.status === "awaiting_payment" || (order.status === "paid" && book?.status !== "ready")} />
       <p><Link href="/orders" className="font-semibold text-blue underline">My orders</Link></p>
       <h1 className="mt-2 text-4xl font-bold">{order.title}</h1>
       <DemoNotice />
@@ -36,6 +40,7 @@ async function Details({ params }: Pick<PageProps<"/orders/[orderId]">, "params"
           <h2 className="text-2xl font-semibold">{label}</h2>
           <p className="mt-1">{detail}</p>
         </div>
+        {book && <p className="mt-4"><Link href={`/create/${book.id}/pictures`} className="btn">{book.status === "ready" ? "Check my book" : "See my book"}</Link></p>}
         {order.trackingUrl && <p className="mt-2"><a href={order.trackingUrl} className="font-semibold text-blue underline">Track your parcel</a></p>}
         {step >= 0 && (
           <ol className="mt-5 grid grid-cols-4 gap-2" aria-label="Progress">

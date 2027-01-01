@@ -2,7 +2,7 @@ import { cron } from "inngest";
 import { draw, failDrawing, saveDrawing } from "@/lib/books/drawing";
 import { deleteOldPhotos } from "@/lib/books/retention";
 import { UserError } from "@/lib/errors";
-import { checkOpenOrders, emailBuyer, refundOrder, sendToPrinter } from "@/lib/orders/orders";
+import { checkOpenOrders, emailBuyer, finishBook, refundOrder, sendToPrinter } from "@/lib/orders/orders";
 import { emailOwner, report } from "@/lib/report";
 import { drawingRequested, inngest, orderChanged, problemFound } from "./client";
 
@@ -50,11 +50,12 @@ const printOrder = inngest.createFunction(
     triggers: [orderChanged],
     concurrency: { key: "event.data.orderId", limit: 1 },
     retries: 4,
-    // Paid but not printable: give the money back.
+    // Paid, but we can't finish or print it: give the money back.
     onFailure: ({ event }) => refundOrder(event.data.event.data.orderId),
   },
   async ({ event, step }) => {
-    if (event.data.status === "paid") await step.run("send", () => sendToPrinter(event.data.orderId));
+    if (event.data.status === "paid") await step.run("finish", () => finishBook(event.data.orderId));
+    if (event.data.status === "approved") await step.run("send", () => sendToPrinter(event.data.orderId));
   },
 );
 

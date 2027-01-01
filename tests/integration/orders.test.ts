@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import sharp from "sharp";
 import Stripe from "stripe";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { db } from "@/db";
 import { books, characters, illustrations, orders, pages, user } from "@/db/schema";
-import { announceOrder, announceProblem } from "@/inngest/client";
+import { announceOrder, announceProblem, enqueueDrawings } from "@/inngest/client";
 import * as commands from "@/lib/books/commands";
 import { orderFolder } from "@/lib/books/files";
 import * as shop from "@/lib/orders/orders";
@@ -36,8 +36,8 @@ beforeAll(async () => {
     await db.update(pages).set({ selectedIllustrationId: picture.id }).where(eq(pages.id, page.id));
   }
   await db.update(books).set({ status: "ready", title: "Bun Naps" }).where(eq(books.id, bookId));
-  // The first order makes the print files, which takes seconds on a busy machine. Later ones reuse them.
-  await place();
+  // The first approval makes the print files, which takes seconds on a busy machine. Later ones reuse them.
+  await approved();
 }, 60_000);
 beforeEach(async () => {
   vi.restoreAllMocks();
@@ -60,6 +60,11 @@ async function paid() {
   await shop.checkPayment(order.stripeSessionId!);
   return read();
 }
+async function approved() {
+  const order = await paid();
+  await shop.approveOrder(buyer.id, order.id);
+  return read();
+}
 const checkout = (order: shop.Order, change: Partial<Checkout>) =>
   vi.spyOn(payments(), "find").mockResolvedValue({ orderId: order.id, amountCents: order.totalCents, paid: false, expired: false, paymentId: null, ...change });
 
@@ -78,7 +83,7 @@ test("nothing is printed until the payment is confirmed", async () => {
   const submit = vi.spyOn(printer(), "submit");
   await shop.sendToPrinter(order.id);
   expect(submit).not.toHaveBeenCalled();
-  expect(await fileExists(`${orderFolder(bookId, order.id)}interior.pdf`)).toBe(true);
+  await expect(shop.approveOrder(buyer.id, order.id)).rejects.toThrow("can't be sent to print");
 
   // Paid by a slow method: complete, but the money has not arrived.
   checkout(order, { paid: false });
@@ -91,6 +96,9 @@ test("repeated payment messages and jobs print one book", async () => {
   const submit = vi.spyOn(printer(), "submit");
   await Promise.all([1, 2, 3].map(() => shop.checkPayment(order.stripeSessionId!)));
   expect((await read()).status).toBe("paid");
+  await shop.sendToPrinter(order.id);
+  expect(submit).not.toHaveBeenCalled(); // paid, but not approved yet
+  await shop.approveOrder(buyer.id, order.id);
   await shop.sendToPrinter(order.id);
   await shop.sendToPrinter(order.id);
   await shop.checkPayment(order.stripeSessionId!); // a late repeat
@@ -123,7 +131,6 @@ test("an expired checkout cancels the order, unless it was already paid", async 
   checkout(order, { expired: true });
   await shop.checkPayment(order.stripeSessionId!);
   expect((await read()).status).toBe("canceled");
-  expect(await fileExists(`${orderFolder(bookId, order.id)}interior.pdf`)).toBe(false);
 
   await db.delete(orders).where(eq(orders.id, order.id));
   vi.restoreAllMocks();
@@ -134,7 +141,7 @@ test("an expired checkout cancels the order, unless it was already paid", async 
 });
 
 test("a rejected print job is refunded once", async () => {
-  const order = await paid();
+  const order = await approved();
   await shop.sendToPrinter(order.id);
   const refund = vi.spyOn(payments(), "refund");
   vi.spyOn(printer(), "status").mockResolvedValue({ state: "canceled" });
@@ -146,7 +153,7 @@ test("a rejected print job is refunded once", async () => {
 });
 
 test("shipping is noticed and keeps the tracking link", async () => {
-  await shop.sendToPrinter((await paid()).id);
+  await shop.sendToPrinter((await approved()).id);
   vi.spyOn(printer(), "status").mockResolvedValue({ state: "shipped", trackingUrl: "https://example.com/t/1" });
   await shop.checkPrinting(await read());
   expect(await read()).toMatchObject({ status: "shipped", trackingUrl: "https://example.com/t/1" });
@@ -186,18 +193,20 @@ test("the webhook only accepts messages signed by Stripe", async () => {
 });
 
 test("a book can't be deleted while the printer still needs its files", async () => {
-  const order = await paid();
-  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("on its way to the printer");
+  const order = await approved();
+  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("paid for this book");
   await shop.sendToPrinter(order.id);
-  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("on its way to the printer");
+  await expect(commands.deleteBook(buyer.id, bookId)).rejects.toThrow("paid for this book");
   expect(await fileExists(`${orderFolder(bookId, order.id)}cover.pdf`)).toBe(true);
 });
 
 test("the owner hears about stuck orders and failed checks, without private details", async () => {
-  const stuck = await paid();
-  await db.update(orders).set({ createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }).where(eq(orders.id, stuck.id));
+  const stuck = await approved();
+  vi.mocked(announceOrder).mockClear();
+  await db.update(orders).set({ approvedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }).where(eq(orders.id, stuck.id));
   await shop.checkOpenOrders();
-  expect(announceProblem).toHaveBeenCalledWith("A paid order hasn't reached the printer", stuck.id);
+  expect(announceProblem).toHaveBeenCalledWith("An approved order hasn't reached the printer", stuck.id);
+  expect(announceOrder).toHaveBeenCalledWith(stuck.id, "approved"); // and another try is made
 
   await shop.sendToPrinter(stuck.id);
   vi.mocked(announceProblem).mockClear();
@@ -206,6 +215,42 @@ test("the owner hears about stuck orders and failed checks, without private deta
   await shop.checkOpenOrders();
   expect(announceProblem).toHaveBeenCalledWith("An order couldn't be checked", undefined);
   expect(JSON.stringify(vi.mocked(announceProblem).mock.calls)).not.toContain("Main St");
+});
+
+test("a first look can be bought, and paying has the rest drawn", async () => {
+  const last = await db.query.pages.findFirst({ where: and(eq(pages.bookId, bookId), eq(pages.number, 10)) });
+  await db.update(pages).set({ selectedIllustrationId: null }).where(eq(pages.id, last!.id));
+  await db.update(books).set({ status: "preview" }).where(eq(books.id, bookId));
+  try {
+    const order = await place();
+    vi.mocked(enqueueDrawings).mockClear();
+    await shop.finishBook(order.id); // not paid yet
+    expect(enqueueDrawings).not.toHaveBeenCalled();
+    await shop.checkPayment(order.stripeSessionId!);
+    await shop.finishBook(order.id);
+    expect(vi.mocked(enqueueDrawings).mock.calls.flatMap(([jobs]) => jobs.map((j) => j.targetId))).toEqual([last!.id]);
+    await expect(shop.approveOrder(buyer.id, order.id)).rejects.toThrow("moved on"); // not finished yet
+  } finally {
+    await db.update(pages).set({ selectedIllustrationId: last!.selectedIllustrationId, drawState: "idle", drawJobId: null, drawStartedAt: null }).where(eq(pages.id, last!.id));
+    await db.update(books).set({ status: "ready" }).where(eq(books.id, bookId));
+  }
+});
+
+test("only the buyer can approve, once, and not while a picture is being drawn", async () => {
+  const order = await paid();
+  await expect(shop.approveOrder("someone-else", order.id)).rejects.toThrow("couldn't find");
+  const cover = and(eq(pages.bookId, bookId), eq(pages.number, 0));
+  await db.update(pages).set({ drawState: "drawing", drawStartedAt: new Date() }).where(cover);
+  await expect(shop.approveOrder(buyer.id, order.id)).rejects.toThrow("still being drawn");
+  await db.update(pages).set({ drawState: "idle", drawStartedAt: null }).where(cover);
+
+  await shop.approveOrder(buyer.id, order.id);
+  const { approvedAt } = await read();
+  expect(approvedAt).not.toBeNull();
+  expect(await fileExists(`${orderFolder(bookId, order.id)}interior.pdf`)).toBe(true);
+  expect(await shop.findOrderToApprove(buyer.id, bookId)).toBeUndefined();
+  await shop.approveOrder(buyer.id, order.id);
+  expect((await read()).approvedAt).toEqual(approvedAt);
 });
 
 test("reads Lulu's statuses", () => {
