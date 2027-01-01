@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { books, characters, illustrations, orders, pages, usageEvents } from "@/db/schema";
@@ -127,7 +127,10 @@ async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResu
 }
 
 export async function failDrawing(job: DrawingJob, message: string) {
-  const table = job.kind === "sheet" ? characters : pages;
-  await db.update(table).set({ ...done, drawState: "failed", drawError: message })
-    .where(and(eq(table.id, job.targetId), eq(table.drawJobId, job.jobId)));
+  const failed = { ...done, drawState: "failed" as const, drawError: message };
+  // There is already a picture, so this was a redraw. It didn't happen, so it doesn't count.
+  const [target] = job.kind === "sheet"
+    ? await db.update(characters).set(failed).where(and(eq(characters.id, job.targetId), eq(characters.drawJobId, job.jobId))).returning({ had: characters.sheetKey })
+    : await db.update(pages).set(failed).where(and(eq(pages.id, job.targetId), eq(pages.drawJobId, job.jobId))).returning({ had: pages.selectedIllustrationId });
+  if (target?.had) await db.update(books).set({ redraws: sql`${books.redraws} - 1` }).where(eq(books.id, job.bookId));
 }

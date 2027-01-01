@@ -102,6 +102,15 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await book.getByRole("button", { name: /Version 1/ }).click();
   await expect(picture).toHaveAttribute("src", first!);
 
+  // Use the last free redraw, then buy more. The pretend payment page sends the buyer straight back.
+  await book.getByRole("button", { name: "Redraw (1 left)" }).click();
+  await expect(book.getByRole("button", { name: /Version 3/ })).toBeVisible({ timeout: 15_000 });
+  await shot("5b-no-redraws");
+  await book.getByRole("button", { name: "Buy 10 redraws for $2" }).click();
+  await expect(book.getByRole("button", { name: "Redraw (10 left)" })).toBeVisible({ timeout: 15_000 });
+  await book.getByRole("button", { name: "Next page" }).click();
+  await book.getByRole("button", { name: "Next page" }).click();
+
   await book.getByRole("button", { name: "Next page" }).click();
   await expect(book.getByText("We’ll draw this page when you order the book.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Download/ })).toHaveCount(0);

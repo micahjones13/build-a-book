@@ -6,11 +6,12 @@ import { books, characters, illustrations, orders, pages } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
-import { assertCanSpend, PICTURE_USD } from "@/lib/limits";
+import { assertAIEnabled, assertCanSpend, assertFreeLook, countFreeLook, PICTURE_USD } from "@/lib/limits";
 import { assistant, change, move, UNSUITABLE_REQUEST } from "./commands";
 import { isDrawing } from "./draw-state";
-import { FREE_PICTURES, LIMITS } from "./options";
+import { BOUGHT_REDRAWS, FREE_PICTURES, FREE_REDRAWS, LIMITS } from "./options";
 import type { FullBook } from "./queries";
+import { redrawsLeft } from "./redraws";
 
 type Target = { id: string; change?: string };
 
@@ -36,17 +37,23 @@ async function start(userId: string, book: FullBook, kind: DrawingJob["kind"], t
   }
 }
 
-/** Counts one repeat against the book's limit. */
-async function countRedraw(book: FullBook) {
-  if (book.redraws >= env.MAX_REDRAWS_PER_BOOK) throw new UserError(`You've used all ${env.MAX_REDRAWS_PER_BOOK} redraws for this book.`);
+/** Draws one thing again and counts it. If the drawing fails, failDrawing gives the redraw back. */
+async function redraw(userId: string, book: FullBook, kind: DrawingJob["kind"], id: string, note: string) {
+  if (redrawsLeft(book) <= 0) throw new UserError("You've used all the redraws for this book.");
+  // Past the free ones, this was paid for.
+  const paidFor = env.ORDER_MODE !== "off" && book.redraws >= FREE_REDRAWS;
+  if (paidFor) assertAIEnabled();
+  else await assertCanSpend(userId, PICTURE_USD);
+  const wanted = await checkNote(userId, book, note, paidFor);
+  await start(userId, book, kind, [{ id, change: wanted }], paidFor);
   await db.update(books).set({ redraws: sql`${books.redraws} + 1` }).where(eq(books.id, book.id));
 }
 
-async function checkNote(userId: string, book: FullBook, note: string) {
+async function checkNote(userId: string, book: FullBook, note: string, paidFor: boolean) {
   const text = note.trim();
   if (!text) return undefined;
   if (text.length > LIMITS.request) throw new UserError(`Please keep your note under ${LIMITS.request} characters.`);
-  if (!(await (await assistant(userId, book.id)).isSuitable(text))) throw new UserError(UNSUITABLE_REQUEST);
+  if (!(await (await assistant(userId, book.id, paidFor)).isSuitable(text))) throw new UserError(UNSUITABLE_REQUEST);
   return text;
 }
 
@@ -54,8 +61,14 @@ async function checkNote(userId: string, book: FullBook, note: string) {
 
 /** Draws every character that has no sheet yet, including ones that failed. */
 export async function drawCharacters(userId: string, bookId: string) {
-  await change(userId, bookId, ["approved"], (book) =>
-    start(userId, book, "sheet", book.cast.filter((c) => !c.sheetKey && !isDrawing(c)).map(({ id }) => ({ id }))));
+  await change(userId, bookId, ["approved"], async (book) => {
+    const waiting = book.cast.filter((c) => !c.sheetKey && !isDrawing(c));
+    // A first look starts here. Trying again after a failure is part of the same one.
+    const isNew = waiting.some((c) => c.drawState === "idle");
+    if (isNew) await assertFreeLook(userId);
+    await start(userId, book, "sheet", waiting.map(({ id }) => ({ id })));
+    if (isNew) await countFreeLook(userId, book.id);
+  });
 }
 
 export async function approveSheet(userId: string, bookId: string, characterId: string) {
@@ -71,10 +84,7 @@ export async function redrawSheet(userId: string, bookId: string, characterId: s
     const character = findCharacter(book, characterId);
     if (isDrawing(character)) throw new UserError("We're already drawing this one.");
     if (!character.photoKey) throw new UserError("This photo has been deleted, so we can't draw it again.");
-    const wanted = await checkNote(userId, book, note);
-    await assertCanSpend(userId, PICTURE_USD);
-    await countRedraw(book);
-    await start(userId, book, "sheet", [{ id: character.id, change: wanted }]);
+    await redraw(userId, book, "sheet", character.id, note);
   });
 }
 
@@ -91,7 +101,7 @@ export async function drawBook(userId: string, bookId: string) {
     const wholeBook = env.ORDER_MODE === "off";
     const targets = undrawn({ ...book, wholeBook });
     await assertCanSpend(userId, targets.length * PICTURE_USD);
-    await db.update(books).set({ ...move(book, "illustrating"), wholeBook }).where(eq(books.id, book.id));
+    await db.update(books).set({ ...move(book, "illustrating"), wholeBook, ...(wholeBook && { redrawsAllowed: FREE_REDRAWS + BOUGHT_REDRAWS }) }).where(eq(books.id, book.id));
     await start(userId, book, "page", targets);
   });
 }
@@ -131,10 +141,7 @@ export async function redrawPage(userId: string, bookId: string, number: number,
   await change(userId, bookId, ["illustrating", "preview", "ready"], async (book) => {
     const page = findPicture(book, number);
     if (isDrawing(page)) throw new UserError("We're already drawing this one.");
-    const wanted = await checkNote(userId, book, note);
-    await assertCanSpend(userId, PICTURE_USD);
-    await countRedraw(book);
-    await start(userId, book, "page", [{ id: page.id, change: wanted }]);
+    await redraw(userId, book, "page", page.id, note);
   });
 }
 

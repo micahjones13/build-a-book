@@ -21,5 +21,12 @@ export const PRONOUNS = ["she/her", "he/him", "they/them", "it/its"] as const;
 export const SCENE_COUNT = 10;
 /** Drawn before anyone pays: the cover and the first two pages. */
 export const FREE_PICTURES = 3;
+
+/** Redraws per book: some free, more when it's bought, and more again for a small price. */
+export const FREE_REDRAWS = 2;
+export const BOUGHT_REDRAWS = 5;
+export const EXTRA_REDRAWS = { count: 10, cents: 200 } as const;
+/** Times AI may write or rewrite one book's words. Typing changes is never limited. */
+export const MAX_REWRITES = 20;
 export const MAX_CHARACTERS = 4;
 export const LIMITS = { name: 30, note: 200, idea: 500, dedication: 200, title: 80, pageText: 600, request: 300 } as const;

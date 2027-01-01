@@ -22,8 +22,9 @@ const schema = z.object({
   AI_ENABLED: z.enum(["on", "off"]).default("on"),
   // When set, making a book needs this code. Reading the sample never does.
   BOOK_CODE: z.preprocess((v) => v || undefined, z.string().min(8).optional()),
-  MAX_BOOKS_PER_USER: z.coerce.number().int().positive().default(2),
-  MAX_REDRAWS_PER_BOOK: z.coerce.number().int().nonnegative().default(10),
+  // Books someone has bought do not count toward these.
+  MAX_UNPAID_BOOKS: z.coerce.number().int().positive().default(3),
+  FREE_LOOKS_PER_MONTH: z.coerce.number().int().positive().default(5),
   USER_DAILY_USD: z.coerce.number().positive().default(3),
   SITE_DAILY_USD: z.coerce.number().positive().default(20),
   // off: no ordering. fake: everything pretend, for tests. rehearsal: real test

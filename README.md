@@ -9,8 +9,8 @@ Turn photos of a child and their favorite toys into an illustrated storybook tha
 1. **Add the cast.** Up to four photos of children, toys or pets, each with a name.
 2. **Read the story.** Claude writes ten pages. The parent edits any of them, and nothing is drawn until they approve the words.
 3. **Meet the characters.** Each photo becomes a storybook character to approve or redraw.
-4. **See a first look.** The cover and two pages are drawn free, from the approved characters so they look the same throughout. Any page can be redrawn, and older versions are kept.
-5. **Order it.** Paying, through Stripe in test mode, has the rest drawn. The parent checks every page and approves it before it goes to Lulu to print, and can download a PDF.
+4. **See a first look.** The cover and two pages are drawn free, from the approved characters so they look the same throughout. Two redraws are free, and older versions are kept.
+5. **Order it.** Paying, through Stripe in test mode, has the rest drawn and adds five redraws. Ten more cost $2. The parent checks every page and approves it before it goes to Lulu to print, and can download a PDF.
 
 Built with Next.js 16, React 19, TypeScript, Tailwind, Postgres with Drizzle, Better Auth, Inngest, Claude, GPT Image, Stripe and Lulu. The sample book on the home page was drawn by this code (`npm run make:sample`).
 
@@ -45,7 +45,7 @@ flowchart LR
 - **The database decides, not the message.** Payment messages can repeat, arrive late or arrive out of order. Each one only prompts the app to look up the real state, and a status can move only from the one expected.
 - **Enlarged 1024px pictures for print.** Full-size drawing cost about 2.5 times as much, and side by side the difference was small.
 - **Fakes for every paid service.** The whole flow, from sign-up to a shipped order, runs in tests without spending anything.
-- **A code to make books.** Strangers can't spend the budget, and there are also limits per person and per day. `lib/access.ts` is the one place that decides, so paying for a book could unlock it later.
+- **A code to make books.** Strangers can't spend the budget, and there are also limits per person, per month and per day. `lib/access.ts` is the one place that decides, so paying for a book could unlock it later.
 
 ## Run it locally
 

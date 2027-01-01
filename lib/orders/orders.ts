@@ -1,14 +1,15 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { APIError } from "better-auth/api";
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, bookStatus, orders, user } from "@/db/schema";
+import { books, bookStatus, orders, redrawPurchases, user } from "@/db/schema";
 import { announceOrder } from "@/inngest/client";
 import { change } from "@/lib/books/commands";
 import { isDrawing } from "@/lib/books/draw-state";
 import { orderFolder } from "@/lib/books/files";
+import { BOUGHT_REDRAWS } from "@/lib/books/options";
 import { drawRest, stopDrawing } from "@/lib/books/pictures";
 import { makePdf } from "@/lib/books/print";
 import type { BookStatus } from "@/lib/books/status";
@@ -21,6 +22,7 @@ import { copyFile, deleteFolder, signedUrl } from "@/lib/storage";
 import { ADDRESS_LIMITS, HELP_EMAIL, SHIPPING_LABELS, STATES, type Quote } from "./options";
 import { payments } from "./payments";
 import { printer } from "./printer";
+import { settleRedraws, unsettledRedraws } from "./redraws";
 
 export type Order = typeof orders.$inferSelect;
 type Status = Order["status"];
@@ -110,12 +112,15 @@ function assertOpen() {
 export async function checkPayment(sessionId: string, paymentFailed = false) {
   const checkout = await payments().find(sessionId);
   const order = checkout.orderId ? await findById(checkout.orderId) : undefined;
-  if (!order) return; // deleted, or not one of ours
+  if (!order) return settleRedraws(sessionId, checkout, paymentFailed); // or deleted, or not one of ours
   if ((order.stripeSessionId ?? sessionId) !== sessionId) throw new Error(`Order ${order.id} belongs to another payment`);
 
   if (checkout.paid) {
     if (checkout.amountCents !== order.totalCents) throw new Error(`Order ${order.id} was paid the wrong amount`);
-    await setStatus(order.id, ["awaiting_payment"], "paid", { stripeSessionId: sessionId, stripePaymentId: checkout.paymentId });
+    await db.transaction(async (tx) => {
+      const moved = await setStatus(order.id, ["awaiting_payment"], "paid", { stripeSessionId: sessionId, stripePaymentId: checkout.paymentId }, tx);
+      if (moved && order.bookId) await addRedraws(order.bookId, BOUGHT_REDRAWS, tx);
+    });
     // Announced even if it was already paid: an earlier announcement may have failed.
     if ((await findById(order.id))?.status === "paid") await announceOrder(order.id, "paid");
   } else if (checkout.expired || paymentFailed) {
@@ -164,7 +169,9 @@ export async function refundBuyer(userId: string, orderId: string) {
     if (now?.status !== "paid" || now.approvedAt) throw new UserError("This order can't be refunded here any more. Refresh the page to see where it is.");
     if (await hasUsedRefund(userId)) throw new UserError(`You've already used your one-click refund. Email ${HELP_EMAIL} and we'll help.`);
     await payments().refund(now.id, now.stripePaymentId!);
-    await setStatus(now.id, ["paid"], "refunded", { buyerRefundAt: new Date() });
+    await db.transaction(async (tx) => {
+      if (await setStatus(now.id, ["paid"], "refunded", { buyerRefundAt: new Date() }, tx)) await addRedraws(bookId, -BOUGHT_REDRAWS, tx);
+    });
     await stopUnpaidDrawing(bookId);
   });
   await announceOrder(order.id, "refunded");
@@ -227,16 +234,18 @@ export async function checkPrinting(order: Order) {
 /** Catches anything a webhook missed. */
 export async function checkOpenOrders() {
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000);
-  const [unpaid, printing, approved, unfinished] = await Promise.all([
+  const [unpaid, printing, approved, unfinished, redraws] = await Promise.all([
     db.query.orders.findMany({ where: and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, ago(10))) }),
     db.query.orders.findMany({ where: inArray(orders.status, ["submitted", "in_production"]) }),
     db.query.orders.findMany({ where: and(eq(orders.status, "paid"), isNotNull(orders.approvedAt), lt(orders.approvedAt, ago(10))) }),
     db.select({ id: orders.id }).from(orders).innerJoin(books, eq(orders.bookId, books.id))
       .where(and(eq(orders.status, "paid"), lt(orders.updatedAt, ago(60)), ne(books.status, "ready"))),
+    unsettledRedraws(),
   ]);
   for (const order of approved) if (order.approvedAt! < ago(60)) await report("An approved order hasn't reached the printer", undefined, order.id);
   for (const order of unfinished) await report("A paid book hasn't been finished", undefined, order.id);
   const checks = await Promise.allSettled([
+    ...redraws.map((r) => checkPayment(r.stripeSessionId!)),
     ...unpaid.filter((o) => o.stripeSessionId).map((o) => checkPayment(o.stripeSessionId!)),
     ...printing.map(checkPrinting),
     ...approved.map((o) => announceOrder(o.id, "approved")),
@@ -288,6 +297,8 @@ export async function removeOrders(userId: string) {
     throw new APIError("BAD_REQUEST", { message: "You have an order in progress. You can delete your account once it ships, or after a refund." });
   }
   await db.delete(orders).where(eq(orders.userId, userId));
+  // One still being paid for stays, so the money can be found and returned.
+  await db.delete(redrawPurchases).where(and(eq(redrawPurchases.userId, userId), isNotNull(redrawPurchases.paidAt)));
 }
 
 /* ---- Helpers ---- */
@@ -295,9 +306,14 @@ export async function removeOrders(userId: string) {
 const findById = (id: string) => db.query.orders.findFirst({ where: eq(orders.id, id) });
 
 /** Moves an order on only if it is still where we expect. Returns whether it moved. */
-async function setStatus(id: string, from: Status[], to: Status, extra: Partial<Order> = {}) {
-  const moved = await db.update(orders).set({ ...extra, status: to }).where(and(eq(orders.id, id), inArray(orders.status, from))).returning({ id: orders.id });
+async function setStatus(id: string, from: Status[], to: Status, extra: Partial<Order> = {}, on: Pick<typeof db, "update"> = db) {
+  const moved = await on.update(orders).set({ ...extra, status: to }).where(and(eq(orders.id, id), inArray(orders.status, from))).returning({ id: orders.id });
   return moved.length > 0;
+}
+
+/** More redraws come with a bought book, and go again with a refund. */
+async function addRedraws(bookId: string, count: number, on: Pick<typeof db, "update">) {
+  await on.update(books).set({ redrawsAllowed: sql`${books.redrawsAllowed} + ${count}` }).where(eq(books.id, bookId));
 }
 
 async function deleteOrderFiles(order: Order) {

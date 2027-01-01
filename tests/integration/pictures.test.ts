@@ -4,7 +4,7 @@ import OpenAI from "openai";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/db";
-import { books, characters, pages, usageEvents, user } from "@/db/schema";
+import { books, characters, orders, pages, usageEvents, user } from "@/db/schema";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
 import * as ai from "@/lib/ai";
 import { FakeIllustrator, FakeStoryteller } from "@/lib/ai/fake";
@@ -219,8 +219,22 @@ test("redraws are limited, and unsuitable notes are refused without using one", 
   await withPictures();
   await expect(pictures.redrawPage(owner, bookId, 1, "UNSUITABLE")).rejects.toThrow("children's book");
   expect((await load()).redraws).toBe(0);
-  await db.update(books).set({ redraws: 10 }).where(eq(books.id, bookId));
-  await expect(pictures.redrawPage(owner, bookId, 1, "")).rejects.toThrow("all 10 redraws");
+  await pictures.redrawPage(owner, bookId, 1, "");
+  await pictures.redrawPage(owner, bookId, 2, "");
+  await expect(pictures.redrawPage(owner, bookId, 3, "")).rejects.toThrow("used all the redraws");
+  // One fails on our side, so it is given back, once.
+  const [job] = queued();
+  await failDrawing(job, "We couldn't draw this one.");
+  await failDrawing(job, "We couldn't draw this one.");
+  expect((await load()).redraws).toBe(1);
+  await pictures.redrawPage(owner, bookId, 3, "");
+
+  // Redraws past the free ones were paid for, so the daily limit doesn't apply.
+  await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 9_000_000 });
+  await db.update(books).set({ redrawsAllowed: 7 }).where(eq(books.id, bookId));
+  await pictures.redrawPage(owner, bookId, 4, "a bigger moon");
+  await db.update(books).set({ redraws: 1 }).where(eq(books.id, bookId));
+  await expect(pictures.redrawPage(owner, bookId, 5, "")).rejects.toThrow("today's limit");
 });
 
 test("a new sheet replaces the old file and needs approving again", async () => {
@@ -256,6 +270,26 @@ test("a queue outage leaves pages ready to retry, not stuck", async () => {
   expect((await load()).pages.filter((p) => p.drawState === "failed")).toHaveLength(3);
   await pictures.retryPages(owner, bookId);
   expect(queued()).toHaveLength(3);
+});
+
+test("free first looks are limited, even if the books are deleted, until one is bought", async () => {
+  const looks = () => db.$count(usageEvents, and(eq(usageEvents.userId, owner), eq(usageEvents.kind, "first_look")));
+  await pictures.drawCharacters(owner, bookId);
+  await failDrawing(queued()[0], "We couldn't draw this one.");
+  await pictures.drawCharacters(owner, bookId); // trying again is the same first look
+  expect(await looks()).toBe(1);
+
+  await db.insert(usageEvents).values(Array.from({ length: 4 }, () => ({ userId: owner, kind: "first_look", model: "none", costMicros: 0 })));
+  await commands.deleteBook(owner, bookId);
+  expect(await looks()).toBe(5);
+  await expect(commands.createBook(owner)).rejects.toThrow("5 free first looks");
+
+  const order = { userId: owner, title: "", address: {} as never, shippingOption: "MAIL", bookCents: 1, shippingCents: 1, totalCents: 2 };
+  await db.insert(orders).values({ ...order, status: "refunded" });
+  await expect(commands.createBook(owner)).rejects.toThrow("5 free first looks");
+  await db.insert(orders).values({ ...order, status: "paid" });
+  await expect(commands.createBook(owner)).resolves.toBeDefined();
+  await db.delete(orders).where(eq(orders.userId, owner));
 });
 
 test("pictures still being drawn count toward the daily limit", async () => {

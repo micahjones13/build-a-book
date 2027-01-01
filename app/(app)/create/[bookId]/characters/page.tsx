@@ -8,8 +8,8 @@ import { RefreshWhile } from "@/components/refresh-while";
 import { ErrorText, Steps } from "@/components/ui";
 import { isDrawing } from "@/lib/books/draw-state";
 import { fileUrl, webVersion } from "@/lib/books/files";
+import { redrawsLeft } from "@/lib/books/redraws";
 import { resumePath } from "@/lib/books/queries";
-import { env } from "@/lib/env";
 import { orderingEnabled } from "@/lib/orders/orders";
 import { loadOwnBook } from "../load";
 
@@ -30,7 +30,7 @@ async function Characters({ params }: Pick<PageProps<"/create/[bookId]/character
   const book = await loadOwnBook(params);
   if (book.status !== "approved") redirect(resumePath(book));
   const cast = book.cast.map((c) => ({ ...c, drawing: isDrawing(c) }));
-  const left = env.MAX_REDRAWS_PER_BOOK - book.redraws;
+  const redraws = { bookId: book.id, left: redrawsLeft(book), forSale: orderingEnabled };
   const waiting = cast.filter((c) => !c.sheetKey && !c.drawing);
   const allApproved = cast.every((c) => c.sheetApproved && !c.drawing);
 
@@ -55,7 +55,7 @@ async function Characters({ params }: Pick<PageProps<"/create/[bookId]/character
                         ? <p className="font-semibold text-green">Approved</p>
                         : <ActionButton primary busyText="Saving…" action={approveSheet.bind(null, book.id, c.id)}>{`That's ${c.name}!`}</ActionButton>}
                     </div>
-                    {c.photoKey && <RedrawForm subject={c.name} left={left} send={redrawSheet.bind(null, book.id, c.id)} />}
+                    {c.photoKey && <RedrawForm subject={c.name} redraws={redraws} send={redrawSheet.bind(null, book.id, c.id)} />}
                   </>
                 )}
               </div>

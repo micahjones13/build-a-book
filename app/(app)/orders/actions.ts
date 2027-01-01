@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { UserError } from "@/lib/errors";
 import type { Quote } from "@/lib/orders/options";
 import * as orders from "@/lib/orders/orders";
+import * as redraws from "@/lib/orders/redraws";
 import { report } from "@/lib/report";
 import { requireUser } from "@/lib/session";
 
@@ -30,6 +31,12 @@ export async function placeOrder(bookId: string, address: Record<string, string>
   const { error, value } = await run(() => orders.placeOrder(user, bookId, address, option, shownCents));
   if (value) redirect(value);
   return { error };
+}
+
+/** The payment page for more redraws. The browser opens it, as coming back needs a full page load. */
+export async function buyRedraws(bookId: string): Promise<Result & { value?: string }> {
+  const user = await requireUser();
+  return run(() => redraws.buyRedraws(user, bookId));
 }
 
 /** Sends a finished, paid book to print. */

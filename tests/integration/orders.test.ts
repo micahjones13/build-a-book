@@ -5,11 +5,12 @@ import Stripe from "stripe";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { db } from "@/db";
-import { books, characters, illustrations, orders, pages, user } from "@/db/schema";
+import { books, characters, illustrations, orders, pages, redrawPurchases, user } from "@/db/schema";
 import { announceOrder, announceProblem, enqueueDrawings } from "@/inngest/client";
 import * as commands from "@/lib/books/commands";
 import { orderFolder } from "@/lib/books/files";
 import * as shop from "@/lib/orders/orders";
+import { buyRedraws, confirmRedraws } from "@/lib/orders/redraws";
 import { payments, type Checkout } from "@/lib/orders/payments";
 import { printer, toStatus } from "@/lib/orders/printer";
 import { sendEmail } from "@/lib/email";
@@ -45,6 +46,7 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(announceOrder).mockReset().mockResolvedValue(undefined);
   await db.delete(orders).where(eq(orders.userId, buyer.id));
+  await db.delete(redrawPurchases).where(eq(redrawPurchases.userId, buyer.id));
 });
 afterAll(async () => {
   await db.delete(orders).where(eq(orders.userId, buyer.id));
@@ -312,6 +314,65 @@ test("the buyer hears when the last picture is done, even if the first try to sa
   await shop.approveOrder(buyer.id, order.id);
   await shop.emailBuyer(order.id, "ready"); // too late to be useful
   expect(sendEmail).toHaveBeenCalledTimes(1);
+});
+
+const allowed = async () => (await db.query.books.findFirst({ where: eq(books.id, bookId) }))!.redrawsAllowed;
+const purchase = async () => (await db.query.redrawPurchases.findFirst({ where: eq(redrawPurchases.userId, buyer.id) }))!;
+
+test("a bought book comes with five more redraws, once, and a refund takes them back", async () => {
+  await db.delete(orders).where(eq(orders.userId, buyer.id));
+  const before = await allowed();
+  const order = await place();
+  await Promise.all([1, 2, 3].map(() => shop.checkPayment(order.stripeSessionId!)));
+  expect(await allowed()).toBe(before + 5);
+  await shop.refundBuyer(buyer.id, order.id);
+  expect(await allowed()).toBe(before);
+});
+
+test("extra redraws are added once, and only when paid for in full", async () => {
+  await db.update(books).set({ redraws: 0, redrawsAllowed: 2 }).where(eq(books.id, bookId));
+  await expect(buyRedraws(buyer, bookId)).rejects.toThrow("still have redraws left");
+  await db.update(books).set({ redraws: 2 }).where(eq(books.id, bookId));
+  await expect(buyRedraws({ ...buyer, id: "someone-else" }, bookId)).rejects.toThrow("couldn't find");
+  await buyRedraws(buyer, bookId);
+  const { id, stripeSessionId } = await purchase();
+  const find = vi.spyOn(payments(), "find");
+  const state = { orderId: id, amountCents: 200, paid: false, expired: false, paymentId: "p" };
+
+  find.mockResolvedValue(state);
+  await shop.checkPayment(stripeSessionId!);
+  find.mockResolvedValue({ ...state, paid: true, amountCents: 1 });
+  await expect(shop.checkPayment(stripeSessionId!)).rejects.toThrow("wrong amount");
+  find.mockResolvedValue({ ...state, paid: true });
+  await expect(shop.checkPayment("another-session")).rejects.toThrow("another payment");
+  await confirmRedraws("someone-else", id);
+  await confirmRedraws(buyer.id, "not-an-id");
+  expect(await allowed()).toBe(2);
+
+  // The message and the buyer's return arrive together, then the message repeats.
+  await Promise.all([shop.checkPayment(stripeSessionId!), confirmRedraws(buyer.id, id)]);
+  await shop.checkPayment(stripeSessionId!);
+  expect(await allowed()).toBe(12);
+});
+
+test("an abandoned redraw checkout is forgotten, and one for a deleted book is refunded", async () => {
+  await db.update(books).set({ redraws: 2, redrawsAllowed: 2 }).where(eq(books.id, bookId));
+  await buyRedraws(buyer, bookId);
+  const first = await purchase();
+  const find = vi.spyOn(payments(), "find").mockResolvedValue({ orderId: first.id, amountCents: 200, paid: false, expired: true, paymentId: null });
+  await shop.checkPayment(first.stripeSessionId!);
+  expect(await purchase()).toBeUndefined();
+
+  await buyRedraws(buyer, bookId);
+  const second = await purchase();
+  await db.update(redrawPurchases).set({ bookId: null, createdAt: new Date(Date.now() - 20 * 60 * 1000) }).where(eq(redrawPurchases.id, second.id));
+  find.mockResolvedValue({ orderId: second.id, amountCents: 200, paid: true, expired: false, paymentId: "p2" });
+  const refund = vi.spyOn(payments(), "refund");
+  await shop.checkOpenOrders(); // the payment message was missed
+  expect(refund).toHaveBeenCalledWith(second.id, "p2");
+  await shop.checkPayment(second.stripeSessionId!);
+  expect(refund).toHaveBeenCalledTimes(1);
+  expect(await allowed()).toBe(2);
 });
 
 test("reads Lulu's statuses", () => {

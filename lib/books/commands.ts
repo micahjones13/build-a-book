@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { books, bookStatus, characters, orders, pages, usageEvents } from "@/db/schema";
@@ -8,10 +8,10 @@ import { canMakeBooks } from "@/lib/access";
 import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
 import { UserError } from "@/lib/errors";
-import { assertCanCreateBook, assertCanSpend } from "@/lib/limits";
+import { assertAIEnabled, assertCanCreateBook, assertCanSpend } from "@/lib/limits";
 import { unprintable } from "@/lib/print/text";
 import { deleteFiles, deleteFolder, putFile } from "@/lib/storage";
-import { AGE_RANGES, CHARACTER_TYPES, LIMITS, MAX_CHARACTERS, PRONOUNS, SCENE_COUNT, THEMES } from "./options";
+import { AGE_RANGES, CHARACTER_TYPES, LIMITS, MAX_CHARACTERS, MAX_REWRITES, PRONOUNS, SCENE_COUNT, THEMES } from "./options";
 import { bookFolder, drawingFiles } from "./files";
 import { cleanPhoto } from "./photo";
 import { findBook, loadBook, type FullBook } from "./queries";
@@ -140,8 +140,10 @@ export async function removeCharacter(userId: string, bookId: string, characterI
 
 export const UNSUITABLE_REQUEST = "That doesn't look right for a children's book. Please try different wording.";
 
-export async function assistant(userId: string, bookId: string) {
-  await assertCanSpend(userId);
+/** `paidFor` skips the daily limits, which guard what we give away. */
+export async function assistant(userId: string, bookId: string, paidFor = false) {
+  if (paidFor) assertAIEnabled();
+  else await assertCanSpend(userId);
   return storyteller(async (cost) => {
     await db.insert(usageEvents).values({ userId, bookId, ...cost });
   });
@@ -182,17 +184,24 @@ async function saveStory(book: FullBook, story: Story, extra: Partial<typeof boo
   });
 }
 
+function assertCanRewrite(book: FullBook) {
+  if (book.rewrites >= MAX_REWRITES) throw new UserError(`AI has rewritten this book ${MAX_REWRITES} times, which is the most we can do. You can still type changes yourself.`);
+}
+const countRewrite = (book: FullBook) => db.update(books).set({ rewrites: sql`${books.rewrites} + 1` }).where(eq(books.id, book.id));
+
 export async function writeStory(userId: string, bookId: string, input: unknown) {
   const setup = parse(setupInput, input);
   assertPrintable(setup.dedication ?? "");
   await change(userId, bookId, ["draft"], async (book) => {
     if (book.cast.length === 0) throw new UserError("Add at least one character first.");
+    assertCanRewrite(book);
     // Saved first, so nothing typed is lost if writing fails.
     await db.update(books).set(setup).where(eq(books.id, book.id));
 
     const ai = await assistant(userId, book.id);
     const typed = [...book.cast.flatMap((c) => [c.name, c.note]), setup.idea, setup.dedication].filter(Boolean).join("\n");
     if (!(await ai.isSuitable(typed))) throw new UserError(UNSUITABLE_REQUEST);
+    await countRewrite(book);
     const story = await ai.write(toRequest({ ...book, ...setup }));
     if (!(await ai.isSuitable(storyText(story)))) throw new UserError("That story didn't pass our checks. Please try again.");
     await saveStory(book, story, move(book, "story_ready"));
@@ -222,8 +231,10 @@ export async function requestChange(userId: string, bookId: string, wanted: stri
   const request = parse(required("what you'd like changed", LIMITS.request), wanted);
   await change(userId, bookId, ["story_ready"], async (book) => {
     const page = number === undefined ? undefined : findPage(book, number);
+    assertCanRewrite(book);
     const ai = await assistant(userId, book.id);
     if (!(await ai.isSuitable(request))) throw new UserError(UNSUITABLE_REQUEST);
+    await countRewrite(book);
 
     if (page) {
       const scene = await ai.revisePage(toRequest(book), toStory(book), page.number, request);
@@ -296,6 +307,7 @@ export async function reopenStory(userId: string, bookId: string) {
 /** Back to choosing the cast and theme. The current story is discarded. */
 export async function startOver(userId: string, bookId: string) {
   await change(userId, bookId, ["story_ready"], async (book) => {
+    assertCanRewrite(book); // or there would be no story to replace this one
     await db.transaction(async (tx) => {
       await tx.delete(pages).where(eq(pages.bookId, book.id));
       await tx.update(books).set({ title: null, ...move(book, "draft") }).where(eq(books.id, book.id));
