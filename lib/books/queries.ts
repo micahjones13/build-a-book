@@ -40,6 +40,6 @@ export async function loadVersions(book: FullBook) {
 
 /** Where to pick this book up again. */
 export function resumePath(book: { id: string; status: BookStatus }) {
-  const step = { draft: "cast", story_ready: "story", approved: "characters", illustrating: "pictures", ready: "pictures", failed: "pictures" };
+  const step = { draft: "cast", story_ready: "story", approved: "characters", illustrating: "pictures", preview: "pictures", ready: "pictures", failed: "pictures" };
   return `/create/${book.id}/${step[book.status]}`;
 }

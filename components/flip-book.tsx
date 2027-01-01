@@ -11,6 +11,8 @@ export type BookPage = {
   number: number;
   text: string;
   drawing: boolean;
+  /** Not drawn until the book is ordered. */
+  later: boolean;
   error: string | null;
   selected: string | null;
   versions: { id: string; url: string }[];
@@ -19,9 +21,9 @@ export type BookPage = {
 type Props = { bookId: string; title: string; dedication: string | null; redrawsLeft: number; pages: BookPage[] };
 
 export function FlipBook({ bookId, title, dedication, redrawsLeft, pages }: Props) {
-  const shown = pages.map(({ text, drawing, selected, versions }) => {
+  const shown = pages.map(({ text, drawing, later, selected, versions }) => {
     const url = versions.find((v) => v.id === selected)?.url;
-    const note = drawing ? (url ? "Drawing a new version…" : "Drawing…") : url ? undefined : "This picture didn’t work out.";
+    const note = drawing ? (url ? "Drawing a new version…" : "Drawing…") : url ? undefined : later ? "We’ll draw this page when you order the book." : "This picture didn’t work out.";
     return { text, url, note };
   });
   return (

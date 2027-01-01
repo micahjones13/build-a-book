@@ -88,9 +88,9 @@ export async function createBook(userId: string) {
 
 export async function deleteBook(userId: string, bookId: string) {
   await change(userId, bookId, [...bookStatus.enumValues], async (book) => {
-    // The printer still has to collect the files.
+    // Still to be finished, or the printer still has to collect the files.
     if (await db.$count(orders, and(eq(orders.bookId, book.id), inArray(orders.status, ["paid", "submitted"])))) {
-      throw new UserError("This book is on its way to the printer. You can delete it once printing starts.");
+      throw new UserError("You've paid for this book. You can delete it once printing starts.");
     }
     // Files go first: if this fails the book is still listed and can be retried.
     await deleteFolder(bookFolder(book.id));

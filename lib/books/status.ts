@@ -8,7 +8,9 @@ const next: Record<BookStatus, readonly BookStatus[]> = {
   story_ready: ["approved", "draft"],
   // Words can be reopened until drawing begins.
   approved: ["illustrating", "story_ready"],
-  illustrating: ["ready", "failed"],
+  illustrating: ["preview", "ready", "failed"],
+  // The free first look. Paying has the rest drawn.
+  preview: ["illustrating"],
   ready: ["illustrating"],
   // Retry whichever step failed.
   failed: ["draft", "illustrating"],

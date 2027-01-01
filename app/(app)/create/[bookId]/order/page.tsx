@@ -18,11 +18,11 @@ export default function OrderPage({ params }: PageProps<"/create/[bookId]/order"
 async function Order({ params }: Pick<PageProps<"/create/[bookId]/order">, "params">) {
   const book = await loadOwnBook(params);
   if (!orderingEnabled) notFound();
-  if (book.status !== "ready") redirect(resumePath(book));
+  if (book.status !== "ready" && book.status !== "preview") redirect(resumePath(book));
   return (
     <>
       <h1 className="text-4xl font-bold">Order a printed book</h1>
-      <p className="mt-2 text-lg">A real 8.5 x 8.5 inch hardcover of <strong>{book.title}</strong>, exactly as it looks now. Redrawing a page later won&rsquo;t change what you ordered.</p>
+      <p className="mt-2 text-lg">A real 8.5 x 8.5 inch hardcover of <strong>{book.title}</strong>. {book.status === "preview" && "After you pay, we’ll draw the rest of the pages. "}Nothing is printed until you&rsquo;ve checked the whole book and approved it.</p>
       <DemoNotice card />
       <OrderForm bookId={book.id} />
     </>

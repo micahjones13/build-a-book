@@ -83,8 +83,8 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await expect(page.getByRole("button", { name: "That's Bun!" })).toBeVisible({ timeout: 15_000 });
   await shot("4-characters");
   await page.getByRole("button", { name: "That's Bun!" }).click();
-  await page.getByRole("button", { name: "Draw the whole book" }).click();
-  await expect(page.getByRole("heading", { name: "Your book is ready" })).toBeVisible({ timeout: 25_000 });
+  await page.getByRole("button", { name: "Draw the cover and first two pages" }).click();
+  await expect(page.getByRole("heading", { name: "Here’s your first look" })).toBeVisible({ timeout: 25_000 });
 
   // Next keeps earlier steps hidden in the page, so look inside the book only.
   const book = page.getByRole("region", { name: "Book preview" });
@@ -94,7 +94,6 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   const picture = book.getByAltText("Illustration for page 2", { exact: true });
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1024);
   const first = await picture.getAttribute("src");
-  await book.getByText("Draw it again").click();
   await book.getByLabel(/What should change/).fill("add a crab");
   await book.getByRole("button", { name: /Redraw/ }).click();
   await expect(book.getByRole("button", { name: /Version 2/ })).toBeVisible({ timeout: 15_000 });
@@ -103,15 +102,11 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await book.getByRole("button", { name: /Version 1/ }).click();
   await expect(picture).toHaveAttribute("src", first!);
 
-  const downloading = page.waitForEvent("download", { timeout: 20_000 });
-  await page.getByRole("button", { name: "Download my book (PDF)" }).click();
-  expect((await downloading).suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
-  await page.getByText("Files for a print shop").click();
-  const cover = page.waitForEvent("download", { timeout: 20_000 });
-  await page.getByRole("button", { name: "Cover", exact: true }).click();
-  expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
+  await book.getByRole("button", { name: "Next page" }).click();
+  await expect(book.getByText("We’ll draw this page when you order the book.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Download/ })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Order a printed book" }).click();
+  await page.getByRole("link", { name: "Order my book" }).click();
   await page.getByLabel("Full name").fill("Sam Reader");
   await page.getByLabel("Street address").fill("1 Main St");
   await page.getByLabel("City").fill("Albany");
@@ -131,11 +126,26 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   const payload = JSON.stringify({ id: "evt_1", object: "event", type: "checkout.session.completed", data: { object: { id: `fake_${orderId}_3395` } } });
   const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: "whsec_test" });
   expect((await request.post("/api/webhooks/stripe", { data: payload, headers: { "stripe-signature": signature, "content-type": "application/json" } })).status()).toBe(200);
+  // Paying has the rest drawn. Nothing prints until the parent approves the finished book.
+  await expect(page.getByRole("heading", { name: "Ready to check" })).toBeVisible({ timeout: 25_000 });
+  await shot("7-paid");
+  await page.getByRole("link", { name: "Check my book" }).click();
+  await expect(page.getByRole("heading", { name: "Your book is ready" })).toBeVisible();
+  const downloading = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Download my book (PDF)" }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
+  await page.getByText("Files for a print shop").click();
+  const cover = page.waitForEvent("download", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Cover", exact: true }).click();
+  expect((await cover).suggestedFilename()).toMatch(/-cover\.pdf$/);
+  await shot("8-approve");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Print my book" }).click();
   await expect(page.getByRole("heading", { name: "At the printer" })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(2_100); // the pretend printer needs two seconds
   await page.getByRole("button", { name: "Check for news" }).click();
   await expect(page.getByRole("heading", { name: "Shipped" })).toBeVisible();
-  await shot("7-shipped");
+  await shot("9-shipped");
   await emailedLink(request, "Your book has shipped");
 
   // Private pictures are private: a visitor without the session gets nothing.

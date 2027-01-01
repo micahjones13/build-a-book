@@ -1,17 +1,21 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { APIError } from "better-auth/api";
-import { and, count, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { orders, user } from "@/db/schema";
+import { books, orders, user } from "@/db/schema";
 import { announceOrder } from "@/inngest/client";
 import { change } from "@/lib/books/commands";
+import { isDrawing } from "@/lib/books/draw-state";
 import { orderFolder } from "@/lib/books/files";
+import { drawRest } from "@/lib/books/pictures";
 import { makePdf } from "@/lib/books/print";
+import type { BookStatus } from "@/lib/books/status";
 import { sendEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
+import { assertAIEnabled } from "@/lib/limits";
 import { report } from "@/lib/report";
 import { copyFile, deleteFolder, signedUrl } from "@/lib/storage";
 import { ADDRESS_LIMITS, SHIPPING_LABELS, STATES, type Quote } from "./options";
@@ -23,6 +27,8 @@ type Status = Order["status"];
 
 const OPEN: Status[] = ["paid", "submitted", "in_production"];
 const DAILY_ORDERS = 10;
+// Bought after the free first look. A book finished earlier can be bought too.
+const FOR_SALE: BookStatus[] = ["preview", "ready"];
 export const orderingEnabled = env.ORDER_MODE !== "off";
 
 const line = (what: string, max: number) =>
@@ -49,7 +55,7 @@ function parseAddress(input: unknown) {
 export async function getQuotes(userId: string, bookId: string, input: unknown): Promise<Quote[]> {
   assertOpen();
   const address = parseAddress(input);
-  return change(userId, bookId, ["ready"], () => price(address));
+  return change(userId, bookId, FOR_SALE, () => price(address));
 }
 
 async function price(address: z.infer<typeof addressInput>) {
@@ -58,11 +64,12 @@ async function price(address: z.infer<typeof addressInput>) {
   return quotes.map((q) => ({ ...q, bookCents: q.bookCents + env.ORDER_MARKUP_CENTS }));
 }
 
-/** Saves the order and the exact files being bought, then returns the payment page's address. */
+/** Saves the order and returns the payment page's address. */
 export async function placeOrder(buyer: { id: string; email: string }, bookId: string, input: unknown, option: string, shownCents: number) {
   assertOpen();
   const address = parseAddress(input);
-  return change(buyer.id, bookId, ["ready"], async (book) => {
+  return change(buyer.id, bookId, FOR_SALE, async (book) => {
+    if (book.status === "preview") assertAIEnabled(); // or the rest couldn't be drawn
     const [{ today }] = await db.select({ today: count() }).from(orders)
       .where(and(eq(orders.userId, buyer.id), gt(orders.createdAt, new Date(Date.now() - 24 * 60 * 60 * 1000))));
     if (today >= DAILY_ORDERS) throw new UserError("That's a lot of orders for one day. Please come back tomorrow.");
@@ -74,9 +81,7 @@ export async function placeOrder(buyer: { id: string; email: string }, bookId: s
     if (totalCents !== shownCents) throw new UserError("The price has changed. Please check the prices again.");
 
     const id = randomUUID();
-    const folder = orderFolder(book.id, id);
     try {
-      for (const file of ["interior", "cover"] as const) await copyFile(await makePdf(book, file), `${folder}${file}.pdf`);
       await db.insert(orders).values({
         id, bookId: book.id, userId: buyer.id, title: book.title ?? "", address, shippingOption: option,
         bookCents: quote.bookCents, shippingCents: quote.shippingCents, totalCents,
@@ -86,7 +91,6 @@ export async function placeOrder(buyer: { id: string; email: string }, bookId: s
       return url;
     } catch (error) {
       await db.delete(orders).where(eq(orders.id, id));
-      await deleteFolder(folder);
       throw error;
     }
   });
@@ -115,14 +119,42 @@ export async function checkPayment(sessionId: string, paymentFailed = false) {
     // Announced even if it was already paid: an earlier announcement may have failed.
     if ((await findById(order.id))?.status === "paid") await announceOrder(order.id, "paid");
   } else if (checkout.expired || paymentFailed) {
-    if (await setStatus(order.id, ["awaiting_payment"], "canceled")) await deleteOrderFiles(order);
+    await setStatus(order.id, ["awaiting_payment"], "canceled");
   }
 }
 
-/** Sends a paid order to print, once. */
+/** Has the rest of a paid book drawn. */
+export async function finishBook(orderId: string) {
+  const order = await findById(orderId);
+  if (order?.status !== "paid" || order.approvedAt) return;
+  if (!order.bookId || !order.userId) throw new Error("The book was deleted before it could be finished");
+  await drawRest(order.userId, order.bookId);
+}
+
+/** The buyer has checked the finished book. Keeps the exact files they approved and has them printed. */
+export async function approveOrder(userId: string, orderId: string) {
+  const order = await findOrder(userId, orderId);
+  if (!order?.bookId) throw new UserError("We couldn't find that order.");
+  await change(userId, order.bookId, ["ready"], async (book) => {
+    // Read again: an earlier click may have got here first.
+    const now = await findById(order.id);
+    if (now?.status !== "paid") throw new UserError("This order can't be sent to print. Refresh the page to see where it is.");
+    if (now.approvedAt) return;
+    if (book.pages.some(isDrawing)) throw new UserError("A picture is still being drawn. Please wait for it, then check it.");
+    for (const file of ["interior", "cover"] as const) await copyFile(await makePdf(book, file), `${orderFolder(book.id, order.id)}${file}.pdf`);
+    await db.update(orders).set({ approvedAt: new Date() }).where(and(eq(orders.id, order.id), eq(orders.status, "paid")));
+  });
+  await announceOrder(order.id, "approved"); // if this fails, checkOpenOrders sends it again
+}
+
+/** A book's order that is paid for and waiting for the buyer to approve it. */
+export const findOrderToApprove = (userId: string, bookId: string) =>
+  db.query.orders.findFirst({ where: and(eq(orders.bookId, bookId), eq(orders.userId, userId), eq(orders.status, "paid"), isNull(orders.approvedAt)) });
+
+/** Sends an approved order to print, once. */
 export async function sendToPrinter(orderId: string) {
   const order = await findById(orderId);
-  if (order?.status !== "paid") return;
+  if (order?.status !== "paid" || !order.approvedAt) return;
   if (!order.bookId) throw new Error("The book was deleted before it could be printed");
   // An earlier try may have reached the printer without us hearing back.
   let printJobId = await printer().find(order.id);
@@ -146,7 +178,7 @@ export async function refundOrder(orderId: string) {
   if (await setStatus(order.id, OPEN, "refunded")) {
     await deleteOrderFiles(order);
     await announceOrder(order.id, "refunded");
-    await report("An order was refunded because it couldn't be printed", undefined, order.id);
+    await report("An order was refunded because the book couldn't be made", undefined, order.id);
   }
 }
 
@@ -162,24 +194,30 @@ export async function checkPrinting(order: Order) {
 
 /** Catches anything a webhook missed. */
 export async function checkOpenOrders() {
-  const [unpaid, printing, stuck] = await Promise.all([
-    db.query.orders.findMany({ where: and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, new Date(Date.now() - 10 * 60 * 1000))) }),
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000);
+  const [unpaid, printing, approved, unfinished] = await Promise.all([
+    db.query.orders.findMany({ where: and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, ago(10))) }),
     db.query.orders.findMany({ where: inArray(orders.status, ["submitted", "in_production"]) }),
-    db.query.orders.findMany({ where: and(eq(orders.status, "paid"), lt(orders.createdAt, new Date(Date.now() - 60 * 60 * 1000))) }),
+    db.query.orders.findMany({ where: and(eq(orders.status, "paid"), isNotNull(orders.approvedAt), lt(orders.approvedAt, ago(10))) }),
+    db.select({ id: orders.id }).from(orders).innerJoin(books, eq(orders.bookId, books.id))
+      .where(and(eq(orders.status, "paid"), lt(orders.updatedAt, ago(60)), ne(books.status, "ready"))),
   ]);
-  for (const order of stuck) await report("A paid order hasn't reached the printer", undefined, order.id);
+  for (const order of approved) if (order.approvedAt! < ago(60)) await report("An approved order hasn't reached the printer", undefined, order.id);
+  for (const order of unfinished) await report("A paid book hasn't been finished", undefined, order.id);
   const checks = await Promise.allSettled([
     ...unpaid.filter((o) => o.stripeSessionId).map((o) => checkPayment(o.stripeSessionId!)),
     ...printing.map(checkPrinting),
+    ...approved.map((o) => announceOrder(o.id, "approved")),
   ]);
   // One bad order must not hide the rest.
   for (const check of checks) if (check.status === "rejected") await report("An order couldn't be checked", check.reason);
 }
 
 const EMAILS = {
-  paid: ["Your book is on its way to the printer", "Thank you! We have your payment and are sending your book to be printed."],
+  paid: ["Thank you for your order", "We have your payment and are finishing your book, which takes a few minutes. Nothing is printed until you've checked every page and approved it."],
+  approved: ["Your book is on its way to the printer", "Thank you for checking your book. We're sending it to be printed."],
   shipped: ["Your book has shipped", "Good news: your book has been printed and shipped."],
-  refunded: ["Your order was refunded", "We're sorry. Your book couldn't be printed, so we've refunded you in full."],
+  refunded: ["Your order was refunded", "We're sorry. We couldn't make your book, so we've refunded you in full."],
 } as const;
 
 export async function emailBuyer(orderId: string, status: keyof typeof EMAILS) {
@@ -212,7 +250,7 @@ export const hasOpenOrders = async (userId: string) =>
 /** Before an account goes. Orders hold a home address, so finished ones go too. */
 export async function removeOrders(userId: string) {
   if (await hasOpenOrders(userId)) {
-    throw new APIError("BAD_REQUEST", { message: "You have a book being printed. You can delete your account once it ships." });
+    throw new APIError("BAD_REQUEST", { message: "You have an order in progress. You can delete your account once it ships." });
   }
   await db.delete(orders).where(eq(orders.userId, userId));
 }

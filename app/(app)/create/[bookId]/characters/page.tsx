@@ -10,6 +10,7 @@ import { isDrawing } from "@/lib/books/draw-state";
 import { fileUrl, webVersion } from "@/lib/books/files";
 import { resumePath } from "@/lib/books/queries";
 import { env } from "@/lib/env";
+import { orderingEnabled } from "@/lib/orders/orders";
 import { loadOwnBook } from "../load";
 
 export const metadata: Metadata = { title: "Meet the characters" };
@@ -64,8 +65,8 @@ async function Characters({ params }: Pick<PageProps<"/create/[bookId]/character
       </ul>
       <div className="mt-8 space-y-4">
         {waiting.length > 0 && <ActionButton primary busyText="Getting the paints out…" action={drawCharacters.bind(null, book.id)}>{waiting.some((c) => c.drawError) ? "Try drawing again" : "Draw my characters"}</ActionButton>}
-        {allApproved && <ActionButton primary busyText="Getting the paints out…" action={drawBook.bind(null, book.id)}>Draw the whole book</ActionButton>}
-        {allApproved && <p className="text-muted">The words can&rsquo;t be changed after this.</p>}
+        {allApproved && <ActionButton primary busyText="Getting the paints out…" action={drawBook.bind(null, book.id)}>{orderingEnabled ? "Draw the cover and first two pages" : "Draw the whole book"}</ActionButton>}
+        {allApproved && <p className="text-muted">{orderingEnabled && "This first look is free. "}The words can&rsquo;t be changed after this.</p>}
         <ActionButton busyText="Opening…" action={reopenStory.bind(null, book.id)}>Go back and edit the words</ActionButton>
       </div>
     </>

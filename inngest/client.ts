@@ -17,10 +17,10 @@ export const drawingRequested = eventType("drawing/requested", {
 });
 
 export const orderChanged = eventType("order/changed", {
-  schema: z.object({ orderId: z.string(), status: z.enum(["paid", "shipped", "refunded"]) }),
+  schema: z.object({ orderId: z.string(), status: z.enum(["paid", "approved", "shipped", "refunded"]) }),
 });
 
-export async function announceOrder(orderId: string, status: "paid" | "shipped" | "refunded") {
+export async function announceOrder(orderId: string, status: "paid" | "approved" | "shipped" | "refunded") {
   // The event id makes a repeated send harmless.
   await inngest.send(orderChanged.create({ orderId, status }, { id: `${orderId}-${status}` }));
 }

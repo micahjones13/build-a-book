@@ -58,6 +58,7 @@ const STATUS = {
   story_ready: "Story ready to read",
   approved: "Meeting the characters",
   illustrating: "Drawing the pictures",
+  preview: "First look ready",
   ready: "Finished",
   failed: "Needs another try",
 };

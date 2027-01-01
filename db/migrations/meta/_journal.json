@@ -43,6 +43,13 @@
       "when": 1798602474051,
       "tag": "0005_mysterious_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798778112939,
+      "tag": "0006_first_look",
+      "breakpoints": true
     }
   ]
 }

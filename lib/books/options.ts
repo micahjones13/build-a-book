@@ -19,5 +19,7 @@ export const CHARACTER_TYPES = { child: "Child", toy: "Toy", pet: "Pet", other: 
 export const PRONOUNS = ["she/her", "he/him", "they/them", "it/its"] as const;
 
 export const SCENE_COUNT = 10;
+/** Drawn before anyone pays: the cover and the first two pages. */
+export const FREE_PICTURES = 3;
 export const MAX_CHARACTERS = 4;
 export const LIMITS = { name: 30, note: 200, idea: 500, dedication: 200, title: 80, pageText: 600, request: 300 } as const;
