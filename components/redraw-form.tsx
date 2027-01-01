@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Result } from "@/app/(app)/create/actions";
 import { LIMITS } from "@/lib/books/options";
-import { ErrorText, fieldClass } from "./ui";
+import { ErrorText, fieldClass, outlineButton } from "./ui";
 import { useAction } from "./use-action";
 
 export function RedrawForm({ send, left, subject }: { send: (note: string) => Promise<Result>; left: number; subject: string }) {
@@ -16,7 +16,7 @@ export function RedrawForm({ send, left, subject }: { send: (note: string) => Pr
       <label className="mt-1 block font-semibold">What should change about {subject}?
         <input value={note} maxLength={LIMITS.request} onChange={(e) => setNote(e.target.value)} placeholder="Leave empty for a completely new try" className={fieldClass} />
       </label>
-      <button className="mt-3 min-h-11 cursor-pointer rounded-xl border-2 border-ink bg-paper px-5 font-semibold hover:bg-yellow disabled:cursor-wait disabled:opacity-60" disabled={busy}>{busy ? "Sending…" : `Redraw (${left} left)`}</button>
+      <button className={`${outlineButton} mt-3`} disabled={busy}>{busy ? "Sending…" : `Redraw (${left} left)`}</button>
       <ErrorText>{error}</ErrorText>
     </form>
   );

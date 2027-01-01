@@ -83,6 +83,10 @@ export async function approveStory(bookId: string): Promise<Result> {
   return result;
 }
 
+export async function editFinished(bookId: string, where: "title" | "dedication" | number, text: string) {
+  return run((userId) => commands.editFinished(userId, bookId, where, text));
+}
+
 export async function reopenStory(bookId: string): Promise<Result> {
   const result = await run((userId) => commands.reopenStory(userId, bookId));
   if (!result.error) redirect(`/create/${bookId}/story`);

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 export const fieldClass = "mt-1 block min-h-12 w-full rounded-xl border-2 border-ink bg-white px-4 py-2 font-normal";
 export const linkButton = "min-h-11 cursor-pointer font-semibold text-blue underline disabled:cursor-wait disabled:opacity-60";
+export const outlineButton = "min-h-11 cursor-pointer rounded-xl border-2 border-ink bg-paper px-5 font-semibold hover:bg-yellow disabled:cursor-wait disabled:opacity-60";
 
 export function ErrorText({ children }: { children: ReactNode }) {
   return children ? <p role="alert" className="mt-3 font-semibold text-red">{children}</p> : null;

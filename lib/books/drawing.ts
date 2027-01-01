@@ -2,8 +2,8 @@ import "server-only";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
-import { books, characters, illustrations, pages, usageEvents } from "@/db/schema";
-import type { DrawingJob } from "@/inngest/client";
+import { books, characters, illustrations, orders, pages, usageEvents } from "@/db/schema";
+import { announceOrder, type DrawingJob } from "@/inngest/client";
 import { illustrator } from "@/lib/ai";
 import { nameless } from "@/lib/ai/nameless";
 import type { Drawing } from "@/lib/ai/types";
@@ -78,8 +78,16 @@ async function drawPage(job: DrawingJob): Promise<Drawing | null> {
 
 /** Puts a finished drawing in place, or throws it away if nobody wants it any more. */
 export async function saveDrawing(job: DrawingJob, result: DrawingResult) {
-  const unneeded = job.kind === "sheet" ? await saveSheet(job, result) : await savePage(job, result);
+  if (job.kind === "sheet") return deleteFiles(drawingFiles(await saveSheet(job, result)));
+  const { unneeded, finished } = await savePage(job, result);
   await deleteFiles(drawingFiles(unneeded));
+  if (finished) await tellBuyers(job.bookId);
+}
+
+/** Lets anyone who has paid know that their book is ready to check. */
+async function tellBuyers(bookId: string) {
+  const waiting = await db.select({ id: orders.id }).from(orders).where(and(eq(orders.bookId, bookId), eq(orders.status, "paid"), isNull(orders.approvedAt)));
+  for (const { id } of waiting) await announceOrder(id, "ready");
 }
 
 /** Returns the file to delete: the sheet this one replaces, or this one. */
@@ -93,7 +101,8 @@ async function saveSheet(job: DrawingJob, { key }: DrawingResult): Promise<strin
   });
 }
 
-async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResult): Promise<string | null> {
+/** Returns the file to delete, if any, and whether this picture completed the book. */
+async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResult): Promise<{ unneeded: string | null; finished: boolean }> {
   return db.transaction(async (tx) => {
     // Locking the book makes the last two pages finish one after the other,
     // so exactly one of them sees that the book is complete.
@@ -101,16 +110,19 @@ async function savePage(job: DrawingJob, { key, model, costMicros }: DrawingResu
     const [page] = await tx.select().from(pages).where(eq(pages.id, job.targetId));
     if (page?.drawJobId !== job.jobId) {
       const saved = await tx.query.illustrations.findFirst({ where: eq(illustrations.id, job.jobId) });
-      return saved ? null : key;
+      // A repeat of a save that worked: the news may not have gone out.
+      return { unneeded: saved ? null : key, finished: !!saved && book?.status === "ready" };
     }
     await tx.insert(illustrations).values({ id: job.jobId, pageId: page.id, imageKey: key, note: job.change ?? null, model, costMicros });
     await tx.update(pages).set({ selectedIllustrationId: job.jobId, ...done }).where(eq(pages.id, page.id));
+    let finished = false;
     if (book?.status === "illustrating") {
       const missing = await tx.select({ number: pages.number }).from(pages).where(and(eq(pages.bookId, job.bookId), isNull(pages.selectedIllustrationId)));
       const status = missing.length === 0 ? "ready" : !book.wholeBook && missing.every((p) => p.number >= FREE_PICTURES) ? "preview" : undefined;
+      finished = status === "ready";
       if (status) await tx.update(books).set({ status }).where(eq(books.id, job.bookId));
     }
-    return null;
+    return { unneeded: null, finished };
   });
 }
 

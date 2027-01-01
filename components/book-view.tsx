@@ -14,7 +14,7 @@ export function BookView({ title, dedication, pages, children }: Props) {
   const turn = (by: number) => setAt((now) => Math.min(pages.length - 1, Math.max(0, now + by)));
 
   function onKeyDown(event: KeyboardEvent) {
-    if (event.target instanceof HTMLInputElement) return; // arrows move the cursor there
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return; // arrows move the cursor there
     if (event.key === "ArrowRight") turn(1);
     if (event.key === "ArrowLeft") turn(-1);
   }

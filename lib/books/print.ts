@@ -7,6 +7,8 @@ import { db } from "@/db";
 import { illustrations } from "@/db/schema";
 import { renderPdf, type PrintFile } from "@/lib/print/documents";
 import { PRINT_PIXELS } from "@/lib/print/format";
+import { env } from "@/lib/env";
+import { UserError } from "@/lib/errors";
 import { deleteFolder, fileExists, getFile, putFile, signedUrl } from "@/lib/storage";
 import { change } from "./commands";
 import { bookFolder } from "./files";
@@ -20,9 +22,14 @@ const printFile = z.enum(["book", "interior", "cover"]) satisfies z.ZodType<Prin
 /** A download link for a PDF of a finished book. */
 export async function preparePdf(userId: string, bookId: string, wanted: unknown) {
   const file = printFile.parse(wanted);
-  return change(userId, bookId, ["ready"], async (book) =>
-    signedUrl(await makePdf(book, file), 300, `${slug(book.title ?? "")}${file === "book" ? "" : `-${file}`}.pdf`));
+  return change(userId, bookId, ["ready"], async (book) => {
+    if (!canDownload(book)) throw new UserError("You can download your book once you've ordered and approved it.");
+    return signedUrl(await makePdf(book, file), 300, `${slug(book.title ?? "")}${file === "book" ? "" : `-${file}`}.pdf`);
+  });
 }
+
+/** With no shop there is nothing to buy first. */
+export const canDownload = (book: { canDownload: boolean }) => book.canDownload || env.ORDER_MODE === "off";
 
 /** Makes the PDF, or reuses the last one if nothing changed. Returns where it is stored. */
 export async function makePdf(book: FullBook, file: PrintFile) {

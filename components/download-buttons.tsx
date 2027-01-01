@@ -23,7 +23,7 @@ function Download({ bookId, file, children }: { bookId: string; file: PrintFile;
   );
 }
 
-export function DownloadButtons({ bookId, canOrder }: { bookId: string; canOrder: boolean }) {
+export function DownloadButtons({ bookId, canOrder, canDownload }: { bookId: string; canOrder: boolean; canDownload: boolean }) {
   return (
     <section className="mx-auto mt-12 max-w-lg text-center">
       <h2 className="text-2xl font-semibold">Take it home</h2>
@@ -33,7 +33,8 @@ export function DownloadButtons({ bookId, canOrder }: { bookId: string; canOrder
           <Link href={`/create/${bookId}/order`} className="btn">Order a printed book</Link>
         </>
       )}
-      <p className="mt-6 mb-4">{canOrder ? "Or download" : "Download"} your book to read on a screen or print yourself.</p>
+      {!canDownload && <p className="mt-6">You can download it too, once you&rsquo;ve ordered and approved it.</p>}
+      {canDownload && <><p className="mt-6 mb-4">{canOrder ? "Or download" : "Download"} your book to read on a screen or print yourself.</p>
       <Download bookId={bookId} file="book">Download my book (PDF)</Download>
       <details className="mt-4">
         <summary className="min-h-11 cursor-pointer content-center font-semibold text-blue">Files for a print shop</summary>
@@ -42,7 +43,7 @@ export function DownloadButtons({ bookId, canOrder }: { bookId: string; canOrder
           <Download bookId={bookId} file="interior">Inside pages</Download>
           <Download bookId={bookId} file="cover">Cover</Download>
         </div>
-      </details>
+      </details></>}
     </section>
   );
 }
