@@ -141,6 +141,34 @@ test("unsuitable text is stopped on the way in and at approval", async () => {
   expect((await load()).status).toBe("story_ready");
 });
 
+test("edits are checked with the whole story, not only on their own", async () => {
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
+  await commands.writeStory(owner, bookId, { ...setup, dedication: "For Ana" });
+  // Each half is fine. Together they aren't.
+  const isSuitable = vi.spyOn(FakeStoryteller.prototype, "isSuitable").mockImplementation(async (text) => !(text.includes("first half") && text.includes("second half")));
+  await commands.editPage(owner, bookId, 2, "The first half.");
+  await expect(commands.requestChange(owner, bookId, "second half", 7)).rejects.toThrow("next to the rest");
+  expect((await load()).pages[7].text).not.toContain("second half");
+
+  await commands.editPage(owner, bookId, 7, "The second half.");
+  await expect(commands.approveStory(owner, bookId)).rejects.toThrow("your edits");
+  await commands.editPage(owner, bookId, 7, "A happy ending.");
+
+  // The new picture descriptions are checked as well, before anything is saved.
+  const brief = (await load()).pages[2].brief;
+  vi.spyOn(FakeStoryteller.prototype, "describePictures").mockResolvedValueOnce(new Map([[2, { brief: "first half, second half", cast: [0] }], [7, { brief: "Fine.", cast: [0] }]]));
+  await expect(commands.approveStory(owner, bookId)).rejects.toThrow("your edits");
+  expect(await load()).toMatchObject({ status: "story_ready" });
+  expect((await load()).pages[2]).toMatchObject({ brief, briefStale: true });
+
+  isSuitable.mockClear();
+  await commands.approveStory(owner, bookId);
+  const [words, pictures] = isSuitable.mock.calls.map(([text]) => text);
+  for (const part of ["For Ana", "The first half.", "Page 1.", "A happy ending."]) expect(words).toContain(part);
+  expect(pictures).toContain("Shows: The first half.");
+  expect((await load()).status).toBe("approved");
+});
+
 test("limits stop extra books and extra spending", async () => {
   await commands.createBook(owner);
   await commands.createBook(owner);

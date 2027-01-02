@@ -179,6 +179,10 @@ function toStory(book: FullBook): Story {
 const storyText = (story: Story) =>
   [story.title, ...story.scenes.map((s) => s.text), story.cover.brief, ...story.scenes.map((s) => s.brief)].join("\n");
 
+/** Everything a reader sees, in order. Words can be fine alone and wrong beside the rest, so edits are checked with this. */
+const bookWords = (book: Pick<FullBook, "title" | "dedication"> & { pages: { text: string }[] }) =>
+  [book.title, book.dedication, ...book.pages.map((p) => p.text)].filter(Boolean).join("\n");
+
 async function saveStory(book: FullBook, story: Story, extra: Partial<typeof books.$inferInsert>) {
   const row = (number: number, text: string, p: { brief: string; cast: number[] }) => ({
     bookId: book.id, number, text, brief: p.brief, characterIds: p.cast.map((i) => book.cast[i].id),
@@ -244,7 +248,10 @@ export async function requestChange(userId: string, bookId: string, wanted: stri
 
     if (page) {
       const scene = await ai.revisePage(toRequest(book), toStory(book), page.number, request);
-      if (!(await ai.isSuitable(`${scene.text}\n${scene.brief}`))) throw new UserError(UNSUITABLE_REQUEST);
+      const revised = bookWords({ ...book, pages: book.pages.map((p) => (p.id === page.id ? { text: scene.text } : p)) });
+      if (!(await ai.isSuitable(`${revised}\n${scene.brief}`))) {
+        throw new UserError("That change doesn't look right for a children's book next to the rest of the story. Please try different wording, or check any pages you've edited.");
+      }
       await db.update(pages)
         .set({ text: scene.text, brief: scene.brief, briefStale: false, characterIds: scene.cast.map((i) => book.cast[i].id) })
         .where(eq(pages.id, page.id));
@@ -256,7 +263,7 @@ export async function requestChange(userId: string, bookId: string, wanted: stri
   });
 }
 
-/** Locks the words. Hand-edited pages are checked and get a matching picture description. */
+/** Locks the words. Edits are checked with the whole book, and edited pages get a matching picture description. */
 export async function approveStory(userId: string, bookId: string) {
   await change(userId, bookId, ["story_ready"], async (book) => {
     assertPrintable([book.title, ...book.pages.map((p) => p.text)].join("\n"));
@@ -265,13 +272,13 @@ export async function approveStory(userId: string, bookId: string) {
     if (stale.length > 0) {
       const ai = await assistant(userId, book.id);
       const story = toStory(book);
-      const edited = stale.map((p) => (p.number === 0 ? book.title : p.text)).join("\n");
-      if (!(await ai.isSuitable(edited))) {
-        throw new UserError("Some of your edits don't look right for a children's book. Please change them and try again.");
-      }
+      const unsuitable = "Some of your edits don't look right for a children's book, on their own or next to the rest of the story. Please change them and try again.";
+      if (!(await ai.isSuitable(bookWords(book)))) throw new UserError(unsuitable);
       const numbers = stale.map((p) => p.number).filter((n) => n > 0);
       if (numbers.length > 0) {
         for (const [n, picture] of await ai.describePictures(toRequest(book), story, numbers)) fresh.set(n, picture);
+        // These are about to be drawn, and nobody has read them yet.
+        if (!(await ai.isSuitable([...fresh.values()].map((p) => p.brief).join("\n")))) throw new UserError(unsuitable);
       }
     }
     await db.transaction(async (tx) => {
@@ -295,9 +302,8 @@ export async function editFinished(userId: string, bookId: string, where: unknow
   await change(userId, bookId, ["ready"], async (book) => {
     const page = typeof at === "number" ? findPage(book, at) : undefined;
     if (value === (page ? page.text : book[at as "title" | "dedication"])) return;
-    // Read with the whole book, since words can be fine alone and wrong beside the rest.
-    const words = [at === "title" ? value : book.title, at === "dedication" ? value : book.dedication, ...book.pages.map((p) => (p.id === page?.id ? value : p.text))];
-    if (!(await (await assistant(userId, book.id)).isSuitable(words.filter(Boolean).join("\n")))) throw new UserError(UNSUITABLE_REQUEST);
+    const fixed = page ? { ...book, pages: book.pages.map((p) => (p.id === page.id ? { text: value! } : p)) } : { ...book, [at]: value };
+    if (!(await (await assistant(userId, book.id)).isSuitable(bookWords(fixed)))) throw new UserError(UNSUITABLE_REQUEST);
     if (page) await db.update(pages).set({ text: value! }).where(eq(pages.id, page.id));
     else await db.update(books).set({ [at]: value }).where(eq(books.id, book.id));
   });
