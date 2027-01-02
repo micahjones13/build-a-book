@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { db } from "@/db";
 import { user } from "@/db/schema";
+import { ADULT_CONSENT } from "@/lib/consent";
+import { confirmAdult } from "@/lib/consent-records";
 import { canMakeBooks, redeemCode } from "@/lib/access";
 import { createBook, deleteBook } from "@/lib/books/commands";
 import { env } from "@/lib/env";
@@ -12,6 +14,7 @@ beforeEach(async () => {
   env.BOOK_CODE = "Paper-Moon-42";
   id = `test-${randomUUID()}`;
   await db.insert(user).values({ id, name: "Sam", email: `${id}@example.com` });
+  await confirmAdult(id, ADULT_CONSENT);
 });
 afterEach(async () => {
   env.BOOK_CODE = undefined;

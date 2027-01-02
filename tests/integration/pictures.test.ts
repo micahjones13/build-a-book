@@ -5,6 +5,8 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/db";
 import { books, characters, orders, pages, usageEvents, user } from "@/db/schema";
+import { ADULT_CONSENT, photoConsent } from "@/lib/consent";
+import { confirmAdult } from "@/lib/consent-records";
 import { enqueueDrawings, type DrawingJob } from "@/inngest/client";
 import * as ai from "@/lib/ai";
 import { FakeIllustrator, FakeStoryteller } from "@/lib/ai/fake";
@@ -47,13 +49,14 @@ async function clear() {
 beforeAll(async () => {
   photo = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#2b7a4b" } }).jpeg().toBuffer();
   await db.insert(user).values({ id: owner, name: "Test", email: `${owner}@example.com` });
+  await confirmAdult(owner, ADULT_CONSENT);
 });
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(enqueueDrawings).mockReset().mockResolvedValue(undefined);
   await clear();
   bookId = await commands.createBook(owner);
-  await commands.addCharacter(owner, bookId, { name: "Bun", type: "toy", pronouns: "he/him", note: "" }, photo, true);
+  await commands.addCharacter(owner, bookId, { name: "Bun", type: "toy", pronouns: "he/him", note: "" }, photo, photoConsent("toy"));
   await commands.writeStory(owner, bookId, { theme: "space", ageRange: "4-6", idea: "", dedication: "" });
   await commands.approveStory(owner, bookId);
 });

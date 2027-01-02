@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { books, bookStatus, characters, orders, pages, usageEvents } from "@/db/schema";
+import { books, bookStatus, characters, consents, orders, pages, usageEvents } from "@/db/schema";
 import { canMakeBooks } from "@/lib/access";
 import { storyteller } from "@/lib/ai";
 import type { Story, StoryRequest } from "@/lib/ai/types";
+import { photoConsent } from "@/lib/consent";
+import { assertAdult } from "@/lib/consent-records";
 import { UserError } from "@/lib/errors";
 import { assertAIEnabled, assertCanCreateBook, assertCanSpend } from "@/lib/limits";
 import { unprintable } from "@/lib/print/text";
@@ -81,6 +83,7 @@ export async function deleteAllFiles(userId: string) {
 
 export async function createBook(userId: string) {
   if (!(await canMakeBooks(userId))) throw new UserError("Making a book needs a code. Enter yours on the My books page.");
+  await assertAdult(userId);
   await assertCanCreateBook(userId);
   const [book] = await db.insert(books).values({ userId }).returning({ id: books.id });
   return book.id;
@@ -104,11 +107,14 @@ function assertPrintable(text: string) {
   if (bad.length) throw new UserError(`Our printing font doesn't have ${bad.slice(0, 5).join(" ")}. Please take ${bad.length > 1 ? "them" : "it"} out.`);
 }
 
-export async function addCharacter(userId: string, bookId: string, input: unknown, photo: Buffer, consent: boolean) {
+export async function addCharacter(userId: string, bookId: string, input: unknown, photo: Buffer, agreed: unknown) {
   const character = parse(characterInput, input);
+  const wording = photoConsent(character.type)!;
   assertPrintable(character.name);
   await change(userId, bookId, ["draft"], async (book) => {
-    if (!book.photoConsentAt && !consent) throw new UserError("Please confirm that you have permission to use these photos.");
+    await assertAdult(userId);
+    // Compared word for word, so nobody is recorded as agreeing to something they weren't shown.
+    if (agreed !== wording) throw new UserError("Please read and tick the box about this photo. If you already have, refresh the page and try again.");
     if (book.cast.length >= MAX_CHARACTERS) throw new UserError(`A book can have up to ${MAX_CHARACTERS} characters.`);
     if (book.cast.some((c) => c.name.toLowerCase() === character.name.toLowerCase())) {
       throw new UserError(`There's already a ${character.name} in this book. Please use a different name.`);
@@ -117,8 +123,8 @@ export async function addCharacter(userId: string, bookId: string, input: unknow
     await putFile(photoKey, await cleanPhoto(photo), "image/jpeg");
     try {
       await db.transaction(async (tx) => {
-        if (!book.photoConsentAt) await tx.update(books).set({ photoConsentAt: new Date() }).where(eq(books.id, book.id));
-        await tx.insert(characters).values({ ...character, bookId: book.id, photoKey, photoUploadedAt: new Date() });
+        const [{ id }] = await tx.insert(characters).values({ ...character, bookId: book.id, photoKey, photoUploadedAt: new Date() }).returning({ id: characters.id });
+        await tx.insert(consents).values({ userId, kind: "photo", wording, bookId: book.id, characterId: id });
       });
     } catch (error) {
       await deleteFiles([photoKey]);

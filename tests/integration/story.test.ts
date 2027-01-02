@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/db";
-import { books, orders, usageEvents, user } from "@/db/schema";
+import { books, consents, orders, usageEvents, user } from "@/db/schema";
+import { ADULT_CONSENT, photoConsent } from "@/lib/consent";
+import { confirmAdult } from "@/lib/consent-records";
 import { FakeStoryteller } from "@/lib/ai/fake";
 import * as commands from "@/lib/books/commands";
 import { loadBook } from "@/lib/books/queries";
@@ -20,6 +22,7 @@ const load = async () => (await loadBook(owner, bookId))!;
 beforeAll(async () => {
   photo = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#2b7a4b" } }).jpeg().toBuffer();
   await db.insert(user).values([owner, stranger].map((id) => ({ id, name: "Test", email: `${id}@example.com` })));
+  for (const person of [owner, stranger]) await confirmAdult(person, ADULT_CONSENT);
 });
 beforeEach(async () => {
   vi.restoreAllMocks();
@@ -32,7 +35,7 @@ afterAll(async () => {
   for (const id of [owner, stranger]) await db.delete(user).where(eq(user.id, id));
 });
 const withStory = async () => {
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   await commands.writeStory(owner, bookId, setup);
 };
 
@@ -68,15 +71,43 @@ test("AI rewrites are limited, typing is not", async () => {
   expect((await load()).pages[3].text).toBe("Bun saw a star.");
 });
 
-test("photos need consent, and only the owner can change a book", async () => {
-  await expect(commands.addCharacter(owner, bookId, bunny, photo, false)).rejects.toThrow("permission");
-  await expect(commands.addCharacter(stranger, bookId, bunny, photo, true)).rejects.toThrow("couldn't find");
+test("every photo needs its own agreement, kept word for word", async () => {
+  const agreements = () => db.query.consents.findMany({ where: and(eq(consents.userId, owner), eq(consents.kind, "photo")) });
+  const before = (await agreements()).length;
+  for (const agreed of [null, "on", true, photoConsent("child")]) { // the last is for a different kind of photo
+    await expect(commands.addCharacter(owner, bookId, bunny, photo, agreed)).rejects.toThrow("tick the box about this photo");
+  }
+  await expect(commands.addCharacter(stranger, bookId, bunny, photo, photoConsent("toy"))).rejects.toThrow("couldn't find");
   await expect(commands.deleteBook(stranger, bookId)).rejects.toThrow("couldn't find");
   expect((await load()).cast).toEqual([]);
+  expect(await agreements()).toHaveLength(before);
+
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
+  await expect(commands.addCharacter(owner, bookId, { ...bunny, name: "Nora", type: "child" }, photo, photoConsent("toy"))).rejects.toThrow("tick the box");
+  await commands.addCharacter(owner, bookId, { ...bunny, name: "Nora", type: "child" }, photo, photoConsent("child"));
+  const made = (await agreements()).filter((c) => c.bookId === bookId);
+  expect(made.map((c) => c.wording).sort()).toEqual([photoConsent("child"), photoConsent("toy")].sort());
+
+  // The record outlives the book, without pointing at anything deleted.
+  await commands.deleteBook(owner, bookId);
+  expect(await db.query.consents.findFirst({ where: eq(consents.id, made[0].id) })).toMatchObject({ bookId: null, characterId: null, wording: made[0].wording });
+});
+
+test("books are for adults, including on accounts made before we asked", async () => {
+  await db.delete(consents).where(eq(consents.userId, stranger));
+  await expect(commands.createBook(stranger)).rejects.toThrow("18 or older");
+  const [old] = await db.insert(books).values({ userId: stranger }).returning();
+  await expect(commands.addCharacter(stranger, old.id, bunny, photo, photoConsent("toy"))).rejects.toThrow("18 or older");
+  await expect(confirmAdult(stranger, "on")).rejects.toThrow("tick the box");
+  await confirmAdult(stranger, ADULT_CONSENT);
+  await confirmAdult(stranger, ADULT_CONSENT);
+  expect(await db.$count(consents, eq(consents.userId, stranger))).toBe(1);
+  await commands.addCharacter(stranger, old.id, bunny, photo, photoConsent("toy"));
+  await commands.deleteBook(stranger, old.id);
 });
 
 test("deleting a book deletes its photos", async () => {
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   const key = (await load()).cast[0].photoKey!;
   await getFile(key);
   await commands.deleteBook(owner, bookId);
@@ -84,7 +115,7 @@ test("deleting a book deletes its photos", async () => {
 });
 
 test("a double click writes only one story", async () => {
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   const write = vi.spyOn(FakeStoryteller.prototype, "write");
   const results = await Promise.allSettled([1, 2, 3].map(() => commands.writeStory(owner, bookId, setup)));
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -92,7 +123,7 @@ test("a double click writes only one story", async () => {
 });
 
 test("a failed attempt keeps what was typed and can be retried", async () => {
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   vi.spyOn(FakeStoryteller.prototype, "write").mockRejectedValueOnce(new Error("outage"));
   await expect(commands.writeStory(owner, bookId, setup)).rejects.toThrow("outage");
   expect(await load()).toMatchObject({ status: "draft", theme: "space", busyUntil: null });
@@ -101,7 +132,7 @@ test("a failed attempt keeps what was typed and can be retried", async () => {
 });
 
 test("unsuitable text is stopped on the way in and at approval", async () => {
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   await expect(commands.writeStory(owner, bookId, { ...setup, idea: "UNSUITABLE" })).rejects.toThrow("children's book");
   await commands.writeStory(owner, bookId, setup);
   await expect(commands.requestChange(owner, bookId, "UNSUITABLE")).rejects.toThrow("children's book");
@@ -119,7 +150,7 @@ test("limits stop extra books and extra spending", async () => {
   await db.insert(orders).values({ ...order, status: "shipped" });
   await expect(commands.createBook(owner)).resolves.toBeDefined();
   await db.delete(orders).where(eq(orders.userId, owner));
-  await commands.addCharacter(owner, bookId, bunny, photo, true);
+  await commands.addCharacter(owner, bookId, bunny, photo, photoConsent("toy"));
   await db.insert(usageEvents).values({ userId: owner, kind: "test", model: "test", costMicros: 3_000_000 });
   await expect(commands.writeStory(owner, bookId, setup)).rejects.toThrow("today's limit");
   await db.delete(usageEvents).where(eq(usageEvents.userId, owner));

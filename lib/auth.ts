@@ -1,10 +1,13 @@
 import "server-only";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { deleteAllFiles } from "./books/commands";
+import { ADULT_CONSENT } from "./consent";
+import { confirmAdult } from "./consent-records";
 import { removeOrders } from "./orders/orders";
 import { sendEmail } from "./email";
 import { env } from "./env";
@@ -55,6 +58,21 @@ export const auth = betterAuth({
       beforeDelete: async (user) => {
         await removeOrders(user.id);
         await deleteAllFiles(user.id);
+      },
+    },
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        // Google sign-ups skip our form, so they are asked before their first book.
+        before: async (_, context) => {
+          if (context?.path === "/sign-up/email" && context.body?.adult !== ADULT_CONSENT) {
+            throw new APIError("BAD_REQUEST", { message: "Please tick the box to confirm that you're 18 or older." });
+          }
+        },
+        after: async ({ id }, context) => {
+          if (context?.path === "/sign-up/email") await confirmAdult(id, context.body?.adult);
+        },
       },
     },
   },

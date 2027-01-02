@@ -97,7 +97,7 @@ export const books = pgTable("books", {
   idea: text(),
   dedication: text(),
   status: bookStatus().notNull().default("draft"),
-  // When the parent confirmed they may use the uploaded photos.
+  // Only on older books. Agreements are now kept one by one, in consents.
   photoConsentAt: timestamp({ withTimezone: true }),
   // Draw every page, not just the free first look. Set once the book is paid for.
   wholeBook: boolean().notNull().default(false),
@@ -133,6 +133,18 @@ export const characters = pgTable("characters", {
   index().on(t.bookId),
   index().on(t.photoUploadedAt).where(sql`${t.photoKey} is not null`),
 ]);
+
+// What someone agreed to, word for word, and when. Kept after a book or photo
+// is gone, and deleted with the account.
+export const consents = pgTable("consents", {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: text().notNull().references(() => user.id, { onDelete: "cascade" }),
+  kind: text({ enum: ["adult", "photo"] }).notNull(),
+  wording: text().notNull(),
+  bookId: uuid().references(() => books.id, { onDelete: "set null" }),
+  characterId: uuid().references(() => characters.id, { onDelete: "set null" }),
+  createdAt,
+}, (t) => [index().on(t.userId, t.kind)]);
 
 // Page 0 is the cover; 1-10 are the story spreads.
 export const pages = pgTable("pages", {

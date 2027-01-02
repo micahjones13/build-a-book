@@ -5,6 +5,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { redeemCode } from "@/lib/access";
 import * as commands from "@/lib/books/commands";
 import * as pictures from "@/lib/books/pictures";
+import * as consent from "@/lib/consent-records";
 import { preparePdf } from "@/lib/books/print";
 import { MAX_PHOTO_BYTES } from "@/lib/books/photo";
 import { UserError } from "@/lib/errors";
@@ -40,6 +41,10 @@ export async function enterBookCode(form: FormData) {
   return run((userId) => redeemCode(userId, String(form.get("code") ?? "")));
 }
 
+export async function confirmAdult(form: FormData) {
+  return run((userId) => consent.confirmAdult(userId, form.get("adult")));
+}
+
 export async function deleteBook(bookId: string) {
   return run((userId) => commands.deleteBook(userId, bookId));
 }
@@ -50,7 +55,7 @@ export async function addCharacter(bookId: string, form: FormData) {
     if (!(photo instanceof File) || photo.size === 0) throw new UserError("Please choose a photo.");
     if (photo.size > MAX_PHOTO_BYTES) throw new UserError("Please choose a photo under 10 MB.");
     const { name, type, pronouns, note } = Object.fromEntries(form);
-    await commands.addCharacter(userId, bookId, { name, type, pronouns, note }, Buffer.from(await photo.arrayBuffer()), form.get("consent") === "on");
+    await commands.addCharacter(userId, bookId, { name, type, pronouns, note }, Buffer.from(await photo.arrayBuffer()), form.get("consent"));
   });
 }
 

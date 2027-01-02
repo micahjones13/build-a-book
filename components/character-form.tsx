@@ -1,15 +1,19 @@
 "use client";
 
-import { useRef, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { addCharacter } from "@/app/(app)/create/actions";
 import { CHARACTER_TYPES, LIMITS, PRONOUNS } from "@/lib/books/options";
+import { photoConsent } from "@/lib/consent";
+import { ConsentBox } from "./consent-box";
 import { shrinkPhoto } from "./shrink-photo";
 import { ErrorText, fieldClass } from "./ui";
 import { useAction } from "./use-action";
 
-export function CharacterForm({ bookId, needsConsent }: { bookId: string; needsConsent: boolean }) {
+export function CharacterForm({ bookId }: { bookId: string }) {
   const form = useRef<HTMLFormElement>(null);
   const { busy, error, run } = useAction();
+  const [type, setType] = useState("");
+  const words = photoConsent(type);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -21,7 +25,7 @@ export function CharacterForm({ bookId, needsConsent }: { bookId: string; needsC
         return { error: "We couldn't read that file. Please use a JPEG, PNG or WebP photo." };
       }
       return addCharacter(bookId, data);
-    }, () => form.current?.reset());
+    }, () => { form.current?.reset(); setType(""); });
   }
 
   return (
@@ -38,7 +42,7 @@ export function CharacterForm({ bookId, needsConsent }: { bookId: string; needsC
           <input name="name" required maxLength={LIMITS.name} autoComplete="off" className={fieldClass} />
         </label>
         <label className="block font-semibold">Who is it?
-          <select name="type" required defaultValue="" className={fieldClass}>
+          <select name="type" required defaultValue="" onChange={(e) => setType(e.target.value)} className={fieldClass}>
             <option value="" disabled>Choose</option>
             {Object.entries(CHARACTER_TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -53,12 +57,8 @@ export function CharacterForm({ bookId, needsConsent }: { bookId: string; needsC
       <label className="block font-semibold">Anything the story should know? (optional)
         <input name="note" maxLength={LIMITS.note} placeholder="Loves puddles, never without a red hat" className={fieldClass} />
       </label>
-      {needsConsent && (
-        <label className="flex gap-3">
-          <input type="checkbox" name="consent" required className="mt-1 size-6 shrink-0" />
-          <span>I&rsquo;m the parent or guardian of any child in these photos, or have permission from theirs, and I agree to the photos being sent to OpenAI to draw this book.</span>
-        </label>
-      )}
+      {/* A new key clears the tick when the words change. */}
+      {words && <ConsentBox key={type} name="consent" words={words} />}
       <ErrorText>{error}</ErrorText>
       <button className="btn" disabled={busy}>{busy ? "Adding…" : "Add to the cast"}</button>
     </form>

@@ -9,6 +9,11 @@ const sections: [string, string[]][] = [
     "We delete original photos 30 days after you upload them. The drawings stay until you delete the book.",
     "Only you can see your photos and books. You need to be signed in to open them.",
   ]],
+  ["What you agree to", [
+    "You need to be 18 or older to have an account. We ask you to confirm it.",
+    "Each time you add a photo, we ask you to confirm that you may use it and that it can be sent to OpenAI. We keep the words you agreed to and the date. We delete them with your account.",
+    "To draw someone, the AI looks at their face and features in the photo. We don’t use photos to identify anyone, and we don’t sell or share them for anything else.",
+  ]],
   ["Your story", [
     "Anthropic’s Claude writes the story. It gets the names, pronouns, notes and ideas you type, and it never gets photos. Anthropic keeps these requests for 30 days.",
     "Only upload photos of your own children, or of people who have said yes.",
