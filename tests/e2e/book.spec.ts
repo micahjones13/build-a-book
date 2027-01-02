@@ -29,15 +29,36 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   page.on("pageerror", (e) => errors.push(e.message));
   const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
 
+  // The server insists on the box too, not just the page.
+  const unticked = await request.post("/api/auth/sign-up/email", { data: { name: "Kid", email: `kid-${email}`, password: "a-long-password" }, headers: { origin: new URL(info.project.use.baseURL!).origin } });
+  expect(unticked.status()).toBe(400);
+  expect(await unticked.text()).toContain("18 or older");
+
   await page.goto("/sign-up");
   await page.getByLabel("Your name").fill("Sam");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/Password/).fill("a-long-password");
+  await page.getByRole("checkbox", { name: /18 or older/ }).check();
+  await shot("0-sign-up");
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByText("Check your email")).toBeVisible();
 
   await page.goto(await emailedLink(request, "Confirm your email"));
   await expect(page).toHaveURL(/\/library/);
+
+  // Accounts from before we asked, or made with Google, are asked here instead.
+  await expect(page.getByRole("button", { name: "Start a new book" })).toBeVisible();
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  const forgotten = await db.query('delete from consents using "user" where consents.user_id = "user".id and "user".email = $1', [email]);
+  await db.end();
+  expect(forgotten.rowCount).toBe(1); // saved at sign-up
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "One thing before you start" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new book" })).toHaveCount(0);
+  await shot("0-older-account");
+  await page.getByRole("checkbox", { name: /18 or older/ }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
 
   await page.getByRole("button", { name: "Start a new book" }).click();
   await expect(page.getByRole("heading", { name: /in the story/ })).toBeVisible();
@@ -48,7 +69,8 @@ test("a parent signs up, casts a book, edits the story, sees it drawn and delete
   await page.getByLabel("Name").fill("Bun");
   await page.getByLabel("Who is it?").selectOption("toy");
   await page.getByLabel("Pronouns").selectOption("he/him");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /nobody can be recognized/ }).check();
+  await shot("1-consent");
   await page.getByRole("button", { name: "Add to the cast" }).click();
   await expect(page.getByRole("heading", { name: "Bun" })).toBeVisible();
   await expect.poll(() => page.getByAltText("Photo of Bun").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1536);

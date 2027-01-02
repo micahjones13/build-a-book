@@ -48,7 +48,7 @@ async function Cast({ params }: Pick<PageProps<"/create/[bookId]/cast">, "params
       {book.cast.length > 0 && <Link href={`/create/${book.id}/setup`} className="btn mb-10">Next: the story idea</Link>}
       <div className="mt-6">
         {book.cast.length < MAX_CHARACTERS
-          ? <CharacterForm bookId={book.id} needsConsent={!book.photoConsentAt} />
+          ? <CharacterForm bookId={book.id} />
           : <p className="font-semibold">Your cast is full. Remove someone to add another character.</p>}
       </div>
     </>

@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { db } from "@/db";
 import { books, characters, illustrations, orders, pages, redrawPurchases, user } from "@/db/schema";
+import { ADULT_CONSENT } from "@/lib/consent";
+import { confirmAdult } from "@/lib/consent-records";
 import { announceOrder, announceProblem, enqueueDrawings } from "@/inngest/client";
 import * as commands from "@/lib/books/commands";
 import { orderFolder } from "@/lib/books/files";
@@ -27,6 +29,7 @@ let bookId: string;
 
 beforeAll(async () => {
   await db.insert(user).values({ id: buyer.id, name: "Sam", email: buyer.email });
+  await confirmAdult(buyer.id, ADULT_CONSENT);
   bookId = await commands.createBook(buyer.id);
   // A finished book, made directly to keep these tests about ordering.
   const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#2b7a4b" } }).png().toBuffer();

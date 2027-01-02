@@ -28,7 +28,7 @@ export default function AccountPage() {
 
 async function Deletion() {
   const { id } = await requireUser();
-  return (await hasOpenOrders(id)) ? <p className="mt-4 font-semibold">You have a book being printed. You can delete your account once it ships.</p> : <DeleteAccount />;
+  return (await hasOpenOrders(id)) ? <p className="mt-4 font-semibold">You have an order in progress. You can delete your account once it ships, or after a refund.</p> : <DeleteAccount />;
 }
 
 async function Details() {
